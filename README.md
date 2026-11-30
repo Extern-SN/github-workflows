@@ -93,7 +93,34 @@ jobs:
 | `trivy-ignore-file` | string | `.trivyignore` | Fichier d'exceptions Trivy, passé à Trivy seulement s'il existe |
 | `free-disk-space` | bool | `false` | Libère l'espace du runner avant le build. À activer pour une image volumineuse : Trivy exporte l'image dans `/tmp` avant de l'analyser, et le cumul image de base + image construite + cache de build + export remplit un runner standard |
 | `with-sha-tag` | bool | `false` | Pousse en plus un tag portant le SHA court du commit. Désactivé par défaut : encombre le registre sans usage identifié |
-| `smoke-test-script` | string | `scripts/ci-smoke-test.sh` | Script de smoke test exécuté si présent |
+| `smoke-test-script` | string | `scripts/ci-smoke-test.sh` | Script de smoke test exécuté si présent. Reçoit l'image à tester dans `CI_IMAGE` et en premier argument |
+| `provenance-mode` | string | `min` | Attestation de provenance de l'image publiée : `min` ou `max` (détail complet du build). Toute autre valeur fait échouer le job avant le build |
+
+**Outputs**
+
+| Nom | Description |
+|-----|-------------|
+| `digest` | Digest de l'image publiée (`sha256:...`), vide si `push` vaut `false`. Repris aussi dans le résumé du run, sous la forme `registre/image@sha256:...` |
+
+Déployer par digest plutôt que par un tag mobile, qu'un run suivant peut
+réécrire :
+
+```yaml
+jobs:
+  docker:
+    uses: Extern-SN/github-workflows/.github/workflows/docker-build.yml@v1
+    with:
+      registry: docker.io
+      image-name: myorg/myapp
+    secrets:
+      registry-username: ${{ secrets.DOCKERHUB_USERNAME }}
+      registry-token: ${{ secrets.DOCKERHUB_TOKEN }}
+  deploy:
+    needs: docker
+    # ...
+    env:
+      IMAGE_REF: docker.io/myorg/myapp@${{ needs.docker.outputs.digest }}
+```
 
 **Secrets**
 
