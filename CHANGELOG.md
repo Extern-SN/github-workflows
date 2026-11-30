@@ -15,6 +15,25 @@ au 2026-09-14.
 
 ## [Non publié]
 
+## [v1.10.0] - 2026-11-30
+
+### Ajouté
+
+- `docker-build.yml` : sortie `digest`, le digest de l'image publiée (vide si
+  `push` vaut `false`). Un appelant peut déployer par digest, la seule
+  référence qu'un run suivant ne peut pas réécrire. Le résumé du run donne
+  l'image, son digest, ses tags et la référence `image@sha256:...` à déployer.
+- `docker-build.yml` : entrée `provenance-mode` (`min` par défaut, ou `max`)
+  pour le niveau de l'attestation de provenance. Le défaut reproduit
+  `provenance: true`. Une valeur inconnue fait échouer le job avant le build.
+
+### Modifié
+
+- `docker-build.yml` : le script de smoke test reçoit l'image à tester en
+  premier argument, en plus de `CI_IMAGE`. Les scripts qui prennent l'image sur
+  la ligne de commande s'utilisent sans adaptation. Ceux qui ignorent leurs
+  arguments ne voient aucune différence.
+
 ## [v1.9.0] - 2026-11-27
 
 ### Ajouté
