@@ -49,31 +49,40 @@ partir d'une politique, au lieu d'une liste écrite à la main.
 ./registre-retention.sh monorg/monapp --contexte <cluster-prod> --contexte <cluster-preprod> --execute
 ```
 
+La politique ne garde que **`dev` et les versions**. Tout autre tag est retiré.
+
 | Gardé | Réglage | Défaut |
 |---|---|---|
 | Pointeurs de la politique | `--pointeurs` | `dev` |
 | Dernières versions `X.Y.Z` de la majeure en cours | `--versions` | 5 |
 | Dernières versions de chaque majeure précédente | `--majeures-precedentes` | 1 |
-| Tags de commit récents | `--sha-jours` | 30 jours |
-| **Tout ce que les clusters déploient**, par tag ou par digest | lu sur les clusters | toujours |
-| Digests déclarés (point de retour arrière, par exemple) | `--garder-digests` | aucun |
+| Versions portant un digest déployé ou déclaré | lu sur les clusters, `--garder-digests` | toujours |
+| Tags de commit récents | `--sha-jours` | 0, aucun |
+| Tags gardés à la main | `--garder` | aucun |
 
 Exemple, dernière version `2.3.1` : gardés `2.3.1`, `2.3.0`, `2.2.2`, `2.2.1`,
-`2.2.0`, la dernière `1.x.y`, `dev`, et ce qui est déployé.
+`2.2.0`, la dernière `1.x.y` et `dev`. Retirés : les autres versions, les tags
+de commit et tous les autres pointeurs (`latest`, `prod`, `recette`,
+`16-latest`, tags d'essai, noms de branche).
 
-Retirés : les versions hors politique, les tags de commit trop vieux, et
-`latest` **s'il n'est déployé nulle part**. Un workload qui suit `latest`, ou
-une image sans tag (Docker résout alors `latest`), garde ce tag en vie : le
-retirer ferait échouer le prochain redémarrage du pod sur un nœud qui n'a pas
-l'image en cache.
+**Exception, jamais contournée : un tag déployé n'est pas retiré.** Un workload
+sur `:latest` ou sans tag a `imagePullPolicy: Always` par défaut : il tire
+l'image à chaque démarrage. Sans le tag, son prochain redémarrage échoue
+(`ImagePullBackOff`), sur n'importe quel nœud. Le script affiche ces tags
+**BLOQUÉS** avec les workloads concernés.
 
-Les autres pointeurs (`prod`, `recette`, tags d'essai, noms de branche) restent
-protégés par la règle 2 ci-dessous. Le script les liste et ne les retire que
-nommés dans `--retirer-pointeurs`.
+Pour les libérer, repasser chaque workload sur une version, ou sur le digest
+qu'il tourne déjà s'il ne doit pas évoluer :
 
-Un tag qui pointe vers un digest déployé est gardé, quel que soit son nom : un
-déploiement par digest reste téléchargeable sans son tag, mais c'est ce tag qui
-permet de savoir quelle version tourne.
+```bash
+# digest réellement tourné par le pod
+kubectl get pod -n <ns> -l <selecteur> -o jsonpath='{.items[0].status.containerStatuses[0].imageID}'
+# épingler ce digest, sans changer d'image
+kubectl set image deploy/<nom> -n <ns> <conteneur>=monorg/monapp@sha256:...
+```
+
+Le tag part à la purge suivante. Une image tirée par digest reste
+téléchargeable sans tag.
 
 > [!warning] Lire tous les clusters
 > Le script s'arrête si un contexte ne peut pas lister les objets de tous les
@@ -81,7 +90,12 @@ permet de savoir quelle version tourne.
 > cluster oublié dans `--contexte`, ce sont ses images déployées qui partent.
 
 Le script calcule seulement. La décision et la suppression restent celles de
-`registre-purge.sh`, simulation par défaut, dont il affiche le tableau.
+`registre-purge.sh`, simulation par défaut, dont il affiche le tableau. Il lui
+nomme explicitement chaque pointeur à retirer : la règle 2 ci-dessous reste
+vraie pour une purge écrite à la main.
+
+Seuls les tags que Docker Hub déclare actifs sont considérés : un tag inactif
+n'est ni gardé ni retiré.
 
 ## Les deux règles de la purge
 
@@ -152,8 +166,23 @@ quand un déploiement affirme tourner sur `2.1.1` sans que rien ne prouve que le
 
 > [!warning] Ne jamais activer la règle par défaut `.*`
 > Elle couvrirait `dev` et `latest`, mutables par conception, et casserait le
-> pipeline au premier build. La règle utile ne vise que les versions :
-> `^[0-9]+\.[0-9]+\.[0-9]+$`.
+> pipeline au premier build. La règle utile ne vise que les versions, versions
+> candidates comprises : `^[0-9]+\.[0-9]+\.[0-9]+(-.+)?$`.
+
+Conséquence voulue : republier une version existante échoue, y compris en
+relançant un job de publication déjà passé. On corrige une version en publiant
+la suivante.
+
+L'activation par l'API passe par une route dédiée. La route générique du dépôt
+répond `200` sans rien changer :
+
+```bash
+curl -X PATCH -H "Authorization: JWT $jwt" -H 'Content-Type: application/json' \
+  -d '{"immutable_tags":true,"immutable_tags_rules":["^[0-9]+\\.[0-9]+\\.[0-9]+(-.+)?$"]}' \
+  https://hub.docker.com/v2/namespaces/monorg/repositories/monapp/immutabletags
+```
+
+Relire ensuite `immutable_tags_settings` sur `/v2/repositories/monorg/monapp/`.
 
 ## Authentification
 

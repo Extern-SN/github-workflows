@@ -20,13 +20,14 @@ au 2026-09-14.
 ### Ajouté
 
 - `scripts/registre/registre-retention.sh` : applique une politique de
-  rétention à un dépôt Docker Hub. Gardés : `dev`, les 5 dernières versions de
-  la majeure en cours, la dernière de chaque majeure précédente, les tags de
-  commit de moins de 30 jours, et tout ce que les clusters déploient, par tag
-  ou par digest. Retirés : le reste des versions, les vieux tags de commit, et
-  `latest` s'il n'est déployé nulle part. Chaque seuil se règle. Le script
-  s'arrête si un cluster ne peut pas être lu entièrement, puis confie la
-  décision et la suppression à `registre-purge.sh`, en simulation par défaut.
+  rétention à un dépôt Docker Hub qui ne garde que `dev` et les versions : les
+  5 dernières de la majeure en cours, la dernière de chaque majeure précédente,
+  et celles qui portent un digest déployé. Tout le reste est retiré, tags de
+  commit et autres pointeurs (`latest`, `prod`, tags d'essai) compris. Un tag
+  encore déployé n'est jamais retiré : il est signalé comme bloqué, avec les
+  workloads à repasser sur une version ou un digest. Chaque seuil se règle. Le
+  script s'arrête si un cluster ne peut pas être lu entièrement, puis confie la
+  suppression à `registre-purge.sh`, en simulation par défaut.
 
 ### Corrigé
 

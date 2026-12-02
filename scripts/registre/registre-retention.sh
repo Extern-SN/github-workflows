@@ -10,32 +10,33 @@
 #                                tags deployes qui partent.
 #   --versions <n>               versions gardees dans la majeure en cours (5)
 #   --majeures-precedentes <n>   versions gardees par majeure precedente (1)
-#   --sha-jours <n>              age maximal d'un tag de commit, en jours (30)
+#   --sha-jours <n>              age maximal d'un tag de commit, en jours (0 :
+#                                aucun tag de commit garde)
 #   --pointeurs <liste>          pointeurs gardes par la politique (dev)
 #   --garder <liste>             tags gardes en plus, separes par des virgules
 #   --garder-digests <liste>     digests gardes en plus (sha256:..., par exemple
 #                                le point de retour arriere d'un deploiement)
-#   --retirer-pointeurs <liste>  autres pointeurs a retirer, nommes un par un
 #   --execute                    agit reellement ; sans lui, simulation
 #
 # La politique
 # ------------
 # Gardes : les pointeurs de la politique (dev par defaut), les N dernieres
 # versions X.Y.Z de la majeure en cours, les M dernieres de chaque majeure
-# precedente, les tags de commit de moins de --sha-jours jours, et TOUT ce que
-# les clusters deploient, par tag ou par digest, quels que soient son nom et
-# son age. Un tag deploye ne part jamais, "latest" compris.
+# precedente, et les versions qui portent un digest deploye ou declare.
 #
-# Retires : les versions hors politique, les tags de commit trop vieux, et
-# "latest" s'il n'est deploye nulle part.
+# Retires : tout le reste. Les versions hors politique, les tags de commit, et
+# TOUS les autres pointeurs : latest, prod, recette, 16-latest, tags d'essai,
+# noms de branche.
 #
-# Les autres pointeurs (prod, recette, noms de branche...) restent proteges
-# d'office par registre-purge.sh : ils ne partent qu'en etant nommes dans
-# --retirer-pointeurs. Le script les liste pour qu'on decide.
+# Exception, jamais contournee : un tag que les clusters deploient n'est pas
+# retire, quel que soit son nom. Un workload sur ":latest" ou sans tag tire
+# l'image a chaque demarrage (imagePullPolicy Always par defaut) : sans le tag,
+# son prochain redemarrage echoue, sur n'importe quel noeud. Le script liste
+# ces tags BLOQUES et les workloads a repasser sur une version ou un digest.
+# Le tag part a la purge suivante.
 #
 # Ce script calcule seulement. La decision et la suppression passent par
-# registre-purge.sh, simulation par defaut, qui recoit la liste de conservation
-# et la liste des pointeurs a retirer.
+# registre-purge.sh, simulation par defaut.
 #
 # Arret avant toute action si un cluster ne repond pas : un cluster muet
 # ressemblerait a un cluster qui ne deploie rien, et la purge emporterait ses
@@ -44,8 +45,8 @@ set -uo pipefail
 
 ICI="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 CIBLE=""; CONTEXTES=(); EXECUTE=0
-N_VERSIONS=5; N_PRECEDENTES=1; SHA_JOURS=30
-POINTEURS_GARDES=(dev); GARDER=(); GARDER_DIGESTS=(); RETIRER=()
+N_VERSIONS=5; N_PRECEDENTES=1; SHA_JOURS=0
+POINTEURS_GARDES=(dev); GARDER=(); GARDER_DIGESTS=()
 
 liste() { local IFS=','; read -ra _l <<< "${1:-}"; printf '%s\n' "${_l[@]}"; }
 entier() { [[ "${2:-}" =~ ^[0-9]+$ ]] || { echo "$1 attend un entier, recu : ${2:-}" >&2; exit 2; }; }
@@ -59,7 +60,6 @@ while [ $# -gt 0 ]; do
     --pointeurs)            mapfile -t POINTEURS_GARDES < <(liste "${2:-}"); shift 2 ;;
     --garder)               mapfile -t -O "${#GARDER[@]}" GARDER < <(liste "${2:-}"); shift 2 ;;
     --garder-digests)       mapfile -t -O "${#GARDER_DIGESTS[@]}" GARDER_DIGESTS < <(liste "${2:-}"); shift 2 ;;
-    --retirer-pointeurs)    mapfile -t -O "${#RETIRER[@]}" RETIRER < <(liste "${2:-}"); shift 2 ;;
     --execute)              EXECUTE=1; shift ;;
     -*)                     echo "option inconnue : $1" >&2; exit 2 ;;
     *)                      CIBLE="$1"; shift ;;
@@ -67,7 +67,7 @@ while [ $# -gt 0 ]; do
 done
 
 if [ -z "$CIBLE" ] || [[ "$CIBLE" != */* ]] || [ ${#CONTEXTES[@]} -eq 0 ]; then
-  sed -n '3,20p' "$0" | sed 's/^# \{0,1\}//' >&2
+  sed -n '3,19p' "$0" | sed 's/^# \{0,1\}//' >&2
   exit 2
 fi
 NS="${CIBLE%%/*}"; REPO="${CIBLE#*/}"
@@ -77,8 +77,8 @@ done
 
 travail=$(mktemp -d)
 trap 'rm -rf "$travail"' EXIT
-garder="$travail/garder"; retirer="$travail/retirer"; refs="$travail/refs"
-: > "$garder"; : > "$retirer"; : > "$refs"
+garder="$travail/garder"; retirer="$travail/retirer"; refs="$travail/refs"; objets="$travail/objets"
+: > "$garder"; : > "$retirer"; : > "$refs"; : > "$objets"
 
 # 1. Ce que les clusters deploient. Acces verifie d'abord : registre-references.sh
 #    tolere un kubectl en echec, ce script non.
@@ -91,10 +91,11 @@ for ctx in "${CONTEXTES[@]}"; do
     fi
   done
   echo "# cluster ${ctx}" >&2
-  "$ICI/registre-references.sh" "$CIBLE" "$ctx" >> "$refs" || { echo "ARRET : lecture de ${ctx} en echec" >&2; exit 1; }
+  "$ICI/registre-references.sh" "$CIBLE" "$ctx" >> "$refs" 2> >(tee -a "$objets" >&2) \
+    || { echo "ARRET : lecture de ${ctx} en echec" >&2; exit 1; }
 done
 sort -u -o "$refs" "$refs"
-grep -v '^sha256:' "$refs" >> "$garder" || true
+deployes=$(grep -v '^sha256:' "$refs" || true)
 digests_gardes=$( { grep '^sha256:' "$refs" || true; printf '%s\n' "${GARDER_DIGESTS[@]+"${GARDER_DIGESTS[@]}"}"; } | sed '/^$/d' | sort -u)
 
 # 2. Inventaire du depot : nom, digest, date du dernier push.
@@ -120,16 +121,17 @@ done
 [ -s "$inv" ] || { echo "aucun tag actif dans ${NS}/${REPO}" >&2; exit 0; }
 
 # 3. Politique.
+semver='^[0-9]+\.[0-9]+\.[0-9]+$'
 printf '%s\n' "${POINTEURS_GARDES[@]}" "${GARDER[@]+"${GARDER[@]}"}" | sed '/^$/d' >> "$garder"
 
-# Tags portant un digest deploye ou declare.
+# Versions portant un digest deploye ou declare : gardees meme anciennes.
 if [ -n "$digests_gardes" ]; then
   awk -F'\t' 'NR==FNR {d[$1]=1; next} ($2 in d) {print $1}' \
-    <(printf '%s\n' "$digests_gardes") "$inv" >> "$garder"
+    <(printf '%s\n' "$digests_gardes") "$inv" | grep -E "$semver" >> "$garder" || true
 fi
 
 # Versions X.Y.Z : N dernieres de la majeure en cours, M de chaque precedente.
-versions=$(awk -F'\t' '$1 ~ /^[0-9]+\.[0-9]+\.[0-9]+$/ {print $1}' "$inv" | sort -V)
+versions=$(cut -f1 "$inv" | grep -E "$semver" | sort -V || true)
 if [ -n "$versions" ]; then
   courante=$(printf '%s\n' "$versions" | tail -n 1 | cut -d. -f1)
   for majeure in $(printf '%s\n' "$versions" | cut -d. -f1 | sort -un); do
@@ -139,30 +141,42 @@ if [ -n "$versions" ]; then
   done
 fi
 
-# Tags de commit (sha court ou long) : gardes s'ils sont recents.
-limite=$(( $(date +%s) - SHA_JOURS * 86400 ))
-awk -F'\t' -v l="$limite" '$1 ~ /^[0-9a-f]{7,40}$/ && $3 >= l {print $1}' "$inv" >> "$garder"
-
+# Tags de commit recents, seulement si --sha-jours le demande.
+if [ "$SHA_JOURS" -gt 0 ]; then
+  limite=$(( $(date +%s) - SHA_JOURS * 86400 ))
+  awk -F'\t' -v l="$limite" '$1 ~ /^[0-9a-f]{7,40}$/ && $3 >= l {print $1}' "$inv" >> "$garder"
+fi
 sort -u -o "$garder" "$garder"
 
-# Pointeurs a retirer : tags de commit trop vieux, latest s'il n'est pas garde,
-# et ceux que l'operateur a nommes.
-awk -F'\t' '$1 ~ /^[0-9a-f]{7,40}$/ {print $1}' "$inv" | grep -vxF -f "$garder" >> "$retirer" || true
-cut -f1 "$inv" | grep -qx latest && ! grep -qx latest "$garder" && echo latest >> "$retirer"
-printf '%s\n' "${RETIRER[@]+"${RETIRER[@]}"}" | sed '/^$/d' >> "$retirer"
-sort -u -o "$retirer" "$retirer"
+# Tout ce qui n'est ni une version ni garde est un pointeur a retirer.
+cut -f1 "$inv" | grep -vE "$semver" | grep -vxF -f "$garder" > "$retirer" || true
 
-# Pointeurs hors politique : restent proteges, mais on les montre.
-autres=$(cut -f1 "$inv" \
-  | grep -vE '^[0-9]+\.[0-9]+\.[0-9]+$|^[0-9a-f]{7,40}$' \
-  | grep -vxF -f "$garder" | grep -vxF -f "$retirer" || true)
+# Exception : un tag deploye n'est jamais retire.
+bloques=""
+if [ -n "$deployes" ]; then
+  bloques=$(grep -xF -f <(printf '%s\n' "$deployes") "$retirer" || true)
+  printf '%s\n' "$deployes" >> "$garder"
+  sort -u -o "$garder" "$garder"
+  grep -vxF -f "$garder" "$retirer" > "$retirer.n" || true
+  mv "$retirer.n" "$retirer"
+fi
 
 echo "Politique     : ${N_VERSIONS} version(s) de la majeure ${courante:-?}, ${N_PRECEDENTES} par majeure precedente, commits de moins de ${SHA_JOURS} j, pointeurs $(IFS=,; echo "${POINTEURS_GARDES[*]}")"
 echo "Clusters lus  : $(IFS=,; echo "${CONTEXTES[*]}")"
-echo "Deploye       : $(grep -vc '^sha256:' "$refs" || true) tag(s), $(printf '%s\n' "$digests_gardes" | sed '/^$/d' | wc -l) digest(s)"
-if [ -n "$autres" ]; then
-  echo "Pointeurs hors politique, gardes (a nommer dans --retirer-pointeurs pour les retirer) :"
-  printf '%s\n' "$autres" | sed 's/^/  /'
+echo "Deploye       : $(printf '%s\n' "$deployes" | sed '/^$/d' | wc -l) tag(s), $(printf '%s\n' "$digests_gardes" | sed '/^$/d' | wc -l) digest(s)"
+if [ -n "$bloques" ]; then
+  echo
+  echo "BLOQUES : hors politique mais deployes, donc gardes. A repasser sur une version"
+  echo "ou un digest, puis le tag partira a la purge suivante :"
+  while read -r tag; do
+    if [ "$tag" = latest ]; then
+      motif="${CIBLE}(:latest)?([@ ]|$)"
+    else
+      motif="${CIBLE}:${tag}([@ ]|$)"
+    fi
+    echo "  ${tag}"
+    grep '^#   ' "$objets" | sed 's/^#   //' | grep -E "$motif" | cut -f1 | sort -u | sed 's/^/    /'
+  done <<< "$bloques"
 fi
 echo
 
