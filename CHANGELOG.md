@@ -25,7 +25,9 @@ au 2026-09-14.
   et celles qui portent un digest déployé. Tout le reste est retiré, tags de
   commit et autres pointeurs (`latest`, `prod`, tags d'essai) compris. Un tag
   encore déployé n'est jamais retiré : il est signalé comme bloqué, avec les
-  workloads à repasser sur une version ou un digest. Chaque seuil se règle. Le
+  workloads à repasser sur une version ou un digest. Un digest déployé
+  qu'aucune version ne porte garde aussi ses tags, pour ne jamais devenir un
+  manifeste sans tag. Chaque seuil se règle. Le
   script s'arrête si un cluster ne peut pas être lu entièrement, puis confie la
   suppression à `registre-purge.sh`, en simulation par défaut.
 
