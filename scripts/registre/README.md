@@ -8,6 +8,7 @@ ordre**, et l'ordre est le fond du sujet.
 | `registre-inventaire.sh` | volume stocké, tags, statut actif/inactif | non |
 | `registre-references.sh` | tags réellement déployés, lus sur le cluster | non |
 | `registre-purge.sh` | retrait de tags, simulation par défaut | oui, avec `--execute` |
+| `registre-retention.sh` | applique une politique de rétention : lit les clusters, calcule la liste de conservation, appelle `registre-purge.sh` | par `registre-purge.sh`, avec `--execute` |
 
 ## L'ordre
 
@@ -34,6 +35,53 @@ L'étape 2 n'est pas une commodité. Elle existe parce qu'elle a manqué.
 >
 > Une question posée à quelqu'un rend **une** réponse. Un cluster en porte autant
 > qu'il a d'objets.
+
+## Politique de rétention : `registre-retention.sh`
+
+Pour l'entretien courant, `registre-retention.sh` enchaîne les étapes 2 à 4 à
+partir d'une politique, au lieu d'une liste écrite à la main.
+
+```bash
+# simulation, sur tous les clusters qui peuvent tirer l'image
+./registre-retention.sh monorg/monapp --contexte <cluster-prod> --contexte <cluster-preprod>
+
+# action, après relecture
+./registre-retention.sh monorg/monapp --contexte <cluster-prod> --contexte <cluster-preprod> --execute
+```
+
+| Gardé | Réglage | Défaut |
+|---|---|---|
+| Pointeurs de la politique | `--pointeurs` | `dev` |
+| Dernières versions `X.Y.Z` de la majeure en cours | `--versions` | 5 |
+| Dernières versions de chaque majeure précédente | `--majeures-precedentes` | 1 |
+| Tags de commit récents | `--sha-jours` | 30 jours |
+| **Tout ce que les clusters déploient**, par tag ou par digest | lu sur les clusters | toujours |
+| Digests déclarés (point de retour arrière, par exemple) | `--garder-digests` | aucun |
+
+Exemple, dernière version `2.3.1` : gardés `2.3.1`, `2.3.0`, `2.2.2`, `2.2.1`,
+`2.2.0`, la dernière `1.x.y`, `dev`, et ce qui est déployé.
+
+Retirés : les versions hors politique, les tags de commit trop vieux, et
+`latest` **s'il n'est déployé nulle part**. Un workload qui suit `latest`, ou
+une image sans tag (Docker résout alors `latest`), garde ce tag en vie : le
+retirer ferait échouer le prochain redémarrage du pod sur un nœud qui n'a pas
+l'image en cache.
+
+Les autres pointeurs (`prod`, `recette`, tags d'essai, noms de branche) restent
+protégés par la règle 2 ci-dessous. Le script les liste et ne les retire que
+nommés dans `--retirer-pointeurs`.
+
+Un tag qui pointe vers un digest déployé est gardé, quel que soit son nom : un
+déploiement par digest reste téléchargeable sans son tag, mais c'est ce tag qui
+permet de savoir quelle version tourne.
+
+> [!warning] Lire tous les clusters
+> Le script s'arrête si un contexte ne peut pas lister les objets de tous les
+> namespaces. Il ne peut pas savoir qu'un cluster **manque** à la liste : un
+> cluster oublié dans `--contexte`, ce sont ses images déployées qui partent.
+
+Le script calcule seulement. La décision et la suppression restent celles de
+`registre-purge.sh`, simulation par défaut, dont il affiche le tableau.
 
 ## Les deux règles de la purge
 
