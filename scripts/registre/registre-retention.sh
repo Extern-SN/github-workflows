@@ -35,6 +35,10 @@
 # ces tags BLOQUES et les workloads a repasser sur une version ou un digest.
 # Le tag part a la purge suivante.
 #
+# De meme, un digest deploye qu'aucune version ne porte garde ses autres tags :
+# sans nom, il deviendrait un manifeste "sans tag", et le nettoyage de ces
+# manifestes effacerait l'image en service. Le script le signale SANS VERSION.
+#
 # Ce script calcule seulement. La decision et la suppression passent par
 # registre-purge.sh, simulation par defaut.
 #
@@ -120,6 +124,25 @@ while [ -n "$url" ] && [ "$url" != "null" ]; do
 done
 [ -s "$inv" ] || { echo "aucun tag actif dans ${NS}/${REPO}" >&2; exit 0; }
 
+# Images anciennes : l'API ne rend pas leur digest. On le lit dans le registre,
+# faute de quoi un digest deploye ne serait pas reconnu sous son tag.
+if awk -F'\t' '$2 == "-"' "$inv" | grep -q .; then
+  jeton=$(curl -sS -u "$couple" \
+    "https://auth.docker.io/token?service=registry.docker.io&scope=repository:${NS}/${REPO}:pull" | jq -r '.token // empty')
+  [ -n "$jeton" ] || { echo "ARRET : jeton du registre refuse, digests inconnus" >&2; exit 1; }
+  accept='application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.docker.distribution.manifest.v2+json, application/vnd.oci.image.manifest.v1+json'
+  while IFS=$'\t' read -r nom dg date; do
+    if [ "$dg" = "-" ]; then
+      dg=$(curl -sSI -H "Authorization: Bearer ${jeton}" -H "Accept: ${accept}" \
+             "https://registry-1.docker.io/v2/${NS}/${REPO}/manifests/${nom}" \
+           | tr -d '\r' | awk -F': ' 'tolower($1) == "docker-content-digest" {print $2}')
+      [ -n "$dg" ] || { echo "ARRET : digest de ${nom} illisible" >&2; exit 1; }
+    fi
+    printf '%s\t%s\t%s\n' "$nom" "$dg" "$date"
+  done < "$inv" > "$inv.n" || exit 1
+  mv "$inv.n" "$inv"
+fi
+
 # 3. Politique.
 semver='^[0-9]+\.[0-9]+\.[0-9]+$'
 printf '%s\n' "${POINTEURS_GARDES[@]}" "${GARDER[@]+"${GARDER[@]}"}" | sed '/^$/d' >> "$garder"
@@ -151,10 +174,28 @@ sort -u -o "$garder" "$garder"
 # Tout ce qui n'est ni une version ni garde est un pointeur a retirer.
 cut -f1 "$inv" | grep -vE "$semver" | grep -vxF -f "$garder" > "$retirer" || true
 
+# Exception : un digest deploye sans version garde ses autres tags. Sans nom, il
+# deviendrait un manifeste "sans tag", et le nettoyage de ces manifestes
+# effacerait l'image en service.
+cp "$retirer" "$retirer.politique"
+sans_version=""
+if [ -n "$digests_gardes" ]; then
+  while read -r dg; do
+    tags_dg=$(awk -F'\t' -v d="$dg" '$2 == d {print $1}' "$inv")
+    [ -n "$tags_dg" ] || continue
+    printf '%s\n' "$tags_dg" | grep -qxF -f "$garder" && continue
+    printf '%s\n' "$tags_dg" >> "$garder"
+    sans_version+="${dg}"$'\t'"$(printf '%s\n' "$tags_dg" | paste -sd, -)"$'\n'
+  done <<< "$digests_gardes"
+  sort -u -o "$garder" "$garder"
+  grep -vxF -f "$garder" "$retirer" > "$retirer.n" || true
+  mv "$retirer.n" "$retirer"
+fi
+
 # Exception : un tag deploye n'est jamais retire.
 bloques=""
 if [ -n "$deployes" ]; then
-  bloques=$(grep -xF -f <(printf '%s\n' "$deployes") "$retirer" || true)
+  bloques=$(grep -xF -f <(printf '%s\n' "$deployes") "$retirer.politique" || true)
   printf '%s\n' "$deployes" >> "$garder"
   sort -u -o "$garder" "$garder"
   grep -vxF -f "$garder" "$retirer" > "$retirer.n" || true
@@ -170,13 +211,22 @@ if [ -n "$bloques" ]; then
   echo "ou un digest, puis le tag partira a la purge suivante :"
   while read -r tag; do
     if [ "$tag" = latest ]; then
-      motif="${CIBLE}(:latest)?([@ ]|$)"
+      motif="${CIBLE}(:latest)?( |$)|${CIBLE}:latest@"
     else
       motif="${CIBLE}:${tag}([@ ]|$)"
     fi
     echo "  ${tag}"
     grep '^#   ' "$objets" | sed 's/^#   //' | grep -E "$motif" | cut -f1 | sort -u | sed 's/^/    /'
   done <<< "$bloques"
+fi
+if [ -n "$sans_version" ]; then
+  echo
+  echo "SANS VERSION : digest deploye qu'aucune version ne porte, ses tags sont gardes."
+  echo "Lui donner un numero de version, puis ces tags partiront a la purge suivante :"
+  printf '%s' "$sans_version" | while IFS=$'\t' read -r dg tags; do
+    echo "  ${tags}  (${dg:0:19}...)"
+    echo "    docker buildx imagetools create -t ${CIBLE}:X.Y.Z ${CIBLE}@${dg}"
+  done
 fi
 echo
 

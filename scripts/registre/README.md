@@ -84,6 +84,19 @@ kubectl set image deploy/<nom> -n <ns> <conteneur>=monorg/monapp@sha256:...
 Le tag part à la purge suivante. Une image tirée par digest reste
 téléchargeable sans tag.
 
+**Second cas, signalé SANS VERSION : un digest déployé qu'aucune version ne
+porte garde ses autres tags.** Sans nom, l'image deviendrait un manifeste
+« sans tag », et le nettoyage de ces manifestes (plus bas) effacerait l'image
+en service. Pour libérer le tag, donner une version au digest, sans le
+reconstruire :
+
+```bash
+docker buildx imagetools create -t monorg/monapp:1.0.0 monorg/monapp@sha256:...
+```
+
+Pour les images anciennes, l'API de Docker Hub ne rend pas le digest des tags.
+Le script le lit alors dans le registre, et s'arrête s'il n'y parvient pas.
+
 > [!warning] Lire tous les clusters
 > Le script s'arrête si un contexte ne peut pas lister les objets de tous les
 > namespaces. Il ne peut pas savoir qu'un cluster **manque** à la liste : un
