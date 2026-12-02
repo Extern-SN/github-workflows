@@ -15,6 +15,63 @@ au 2026-09-14.
 
 ## [Non publié]
 
+## [v1.9.0] - 2026-12-02
+
+### Ajouté
+
+- `docker-build.yml` : le défaut de l'entrée `runner` lit d'abord la variable
+  d'organisation `CI_BUILD_RUNNER_LABELS`, puis `CI_RUNNER_LABELS`, puis le
+  runner self-hosted du Groupe. Les builds d'image peuvent ainsi partir sur des
+  runners dédiés pendant que les autres jobs restent sur `CI_RUNNER_LABELS`,
+  par exemple sur GitHub-hosted sans que les builds consomment le quota de
+  minutes. Comportement inchangé tant que la variable n'existe pas. Aucun
+  appelant n'a à être modifié.
+- `docker-build.yml` : sortie `digest`, le digest de l'image publiée (vide si
+  `push` vaut `false`). Un appelant peut déployer par digest, la seule
+  référence qu'un run suivant ne peut pas réécrire. Le résumé du run donne
+  l'image, son digest, ses tags et la référence `image@sha256:...` à déployer.
+- `docker-build.yml` : entrée `provenance-mode` (`min` par défaut, ou `max`)
+  pour le niveau de l'attestation de provenance. Le défaut reproduit
+  `provenance: true`. Une valeur inconnue fait échouer le job avant le build.
+- `scripts/registre/registre-retention.sh` : applique une politique de
+  rétention à un dépôt Docker Hub qui ne garde que `dev` et les versions : les
+  5 dernières de la majeure en cours, la dernière de chaque majeure précédente,
+  et celles qui portent un digest déployé. Tout le reste est retiré, tags de
+  commit et autres pointeurs (`latest`, `prod`, tags d'essai) compris. Un tag
+  encore déployé n'est jamais retiré : il est signalé comme bloqué, avec les
+  workloads à repasser sur une version ou un digest. Un digest déployé
+  qu'aucune version ne porte garde aussi ses tags, pour ne jamais devenir un
+  manifeste sans tag. Chaque seuil se règle. Le script s'arrête si un cluster
+  ne peut pas être lu entièrement, puis confie la suppression à
+  `registre-purge.sh`, en simulation par défaut.
+- `scripts/registre/registre-tag-digest.sh` : pose un tag sur une image
+  existante en republiant son manifeste à l'identique, et vérifie que le tag
+  rend le même digest. Sert à donner une version à une image déployée qui n'en
+  a pas.
+
+### Modifié
+
+- `docker-build.yml` : le script de smoke test reçoit l'image à tester en
+  premier argument, en plus de `CI_IMAGE`. Les scripts qui prennent l'image sur
+  la ligne de commande s'utilisent sans adaptation. Ceux qui ignorent leurs
+  arguments ne voient aucune différence.
+
+### Corrigé
+
+- `scripts/registre/registre-references.sh` : une image déployée par digest
+  (`depot@sha256:...` ou `depot:tag@sha256:...`) rendait un morceau de
+  l'empreinte au lieu du tag. Le script rend désormais le tag s'il y en a un,
+  et le digest sur une ligne `sha256:...`, que `registre-purge.sh` ignore.
+
+### Documentation
+
+- README, section "Choix du runner" : variable `CI_BUILD_RUNNER_LABELS`, ordre
+  de repli, `needs:` pour construire après les tests. Exemple de déploiement
+  par digest.
+- `scripts/registre/README.md` : politique de rétention, tags bloqués et sans
+  version, règle des tags immuables étendue aux versions candidates et route
+  d'API qui l'active réellement.
+
 ## [v1.8.4] - 2026-10-22
 
 ### Corrigé

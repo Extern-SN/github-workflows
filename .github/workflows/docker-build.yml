@@ -8,12 +8,14 @@ on:
           Labels du runner au format JSON, par exemple ["self-hosted","linux"],
           ou une chaîne JSON pour un runner unique : "ubuntu-22.04".
           Ne pas la passer : le défaut lit la variable d'organisation
-          CI_RUNNER_LABELS, point unique de bascule du parc (README, section
-          "Choix du runner"), et se rabat sur le runner self-hosted du Groupe
-          si elle est absente. La passer court-circuite cette variable.
+          CI_BUILD_RUNNER_LABELS, qui désigne les runners des builds d'image,
+          puis CI_RUNNER_LABELS, runner de tous les autres jobs (README,
+          section "Choix du runner"), et se rabat sur le runner self-hosted du
+          Groupe si aucune des deux n'existe. La passer court-circuite ces
+          variables.
         type: string
         required: false
-        default: ${{ vars.CI_RUNNER_LABELS || '["self-hosted","Linux","X64","ovh-ppr"]' }}
+        default: ${{ vars.CI_BUILD_RUNNER_LABELS || vars.CI_RUNNER_LABELS || '["self-hosted","Linux","X64","ovh-ppr"]' }}
       registry:
         description: 'Container registry (docker.io, ghcr.io, ...)'
         type: string
@@ -63,6 +65,19 @@ on:
         description: 'Also push a tag with the short commit SHA (désactivé par défaut : encombre le registre sans usage identifié)'
         type: boolean
         default: false
+      provenance-mode:
+        description: >
+          Niveau de l'attestation de provenance jointe à l'image publiée :
+          "min" (défaut, équivalent de provenance: true) ou "max", qui ajoute
+          le détail complet du build (sources, arguments, étapes).
+        type: string
+        default: 'min'
+    outputs:
+      digest:
+        description: >
+          Digest de l'image publiée (sha256:...), vide si push vaut false.
+          Sert à déployer par digest plutôt que par un tag mobile.
+        value: ${{ jobs.docker.outputs.digest }}
     secrets:
       registry-username:
         required: true
@@ -76,8 +91,22 @@ jobs:
     name: Build Docker Image
     runs-on: ${{ fromJSON(inputs.runner) }}
     timeout-minutes: 30
+    outputs:
+      digest: ${{ steps.push.outputs.digest }}
 
     steps:
+      # Contrôlé avant tout build : une valeur inconnue ne doit pas coûter un
+      # build complet pour échouer à la dernière étape.
+      - name: Vérifie le mode de provenance
+        env:
+          PROVENANCE_MODE: ${{ inputs.provenance-mode }}
+        run: |
+          case "$PROVENANCE_MODE" in
+            min|max) echo "Provenance : mode=$PROVENANCE_MODE." ;;
+            *) echo "::error title=provenance-mode invalide::Valeurs admises : min ou max (reçu : $PROVENANCE_MODE)."
+               exit 1 ;;
+          esac
+
       # Un runner self-hosted ne garantit aucun outil préinstallé, contrairement
       # aux images GitHub-hosted, et un job n'a pas à installer quoi que ce soit
       # au niveau système sur une machine partagée (pas de "sudo apt-get" ici).
@@ -178,8 +207,11 @@ jobs:
           # executer autre chose que ce qu'elle designe.
           SMOKE_TEST_SCRIPT: ${{ inputs.smoke-test-script }}
         run: |
+          # L'image est passée deux fois : dans CI_IMAGE, et en premier argument
+          # pour les scripts qui la prennent sur la ligne de commande. Un script
+          # qui ignore ses arguments n'est pas affecté.
           if [ -f "$SMOKE_TEST_SCRIPT" ]; then
-            bash "$SMOKE_TEST_SCRIPT"
+            bash "$SMOKE_TEST_SCRIPT" "$CI_IMAGE"
           fi
 
       # La base Trivy (~100 Mo) est retéléchargée à chaque run sans ce cache,
@@ -253,6 +285,7 @@ jobs:
         run: rm -f trivyignores
 
       - name: Push with attestations
+        id: push
         if: inputs.push
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc  # v7.4.0
         with:
@@ -261,10 +294,35 @@ jobs:
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
-          provenance: true
+          provenance: mode=${{ inputs.provenance-mode }}
           sbom: true
           build-args: ${{ inputs.build-args }}
           cache-from: type=gha
+
+      # Le digest est la seule référence immuable de ce qui vient d'être publié :
+      # un tag (latest, dev, X.Y.Z) peut être réécrit par le run suivant. Le
+      # résumé le donne sous la forme à recopier dans un déploiement.
+      - name: Résumé de publication
+        if: inputs.push && steps.push.outputs.digest != ''
+        env:
+          IMAGE: ${{ inputs.registry }}/${{ inputs.image-name }}
+          DIGEST: ${{ steps.push.outputs.digest }}
+          TAGS: ${{ steps.meta.outputs.tags }}
+        run: |
+          {
+            echo "### Image publiée"
+            echo ""
+            echo "| | |"
+            echo "|---|---|"
+            echo "| Image | \`$IMAGE\` |"
+            echo "| Digest | \`$DIGEST\` |"
+            echo ""
+            echo "Tags :"
+            echo ""
+            printf '%s\n' "$TAGS" | sed '/^$/d; s/.*/- `&`/'
+            echo ""
+            echo "Référence à déployer : \`$IMAGE@$DIGEST\`"
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Notify failure webhook
         if: ${{ failure() && inputs['notify-on-failure'] }}

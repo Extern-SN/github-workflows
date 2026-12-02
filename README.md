@@ -30,7 +30,7 @@ Outils de parc, exécutés à la main, hors CI.
 
 | Dossier | Description |
 |---------|-------------|
-| `scripts/registre/` | Inventaire et purge des tags d'un dépôt Docker Hub, liste de conservation construite sur le cluster |
+| `scripts/registre/` | Inventaire, purge et politique de rétention des tags d'un dépôt Docker Hub, liste de conservation construite sur les clusters |
 | `scripts/labels/` | Pose les cinq labels de release du Groupe sur un dépôt, à l'adoption de la chaîne |
 
 ### scripts/labels/creer-labels.sh
@@ -81,7 +81,7 @@ jobs:
 
 | Nom | Type | Défaut | Description |
 |-----|------|--------|-------------|
-| `runner` | string | variable d'org `CI_RUNNER_LABELS` | [Runner d'exécution](#choix-du-runner-entrée-runner). Ne pas passer (sauf dépôt public) |
+| `runner` | string | variable d'org `CI_BUILD_RUNNER_LABELS`, sinon `CI_RUNNER_LABELS` | [Runner des builds d'image](#runner-des-builds-dimage--ci_build_runner_labels). Ne pas passer (sauf dépôt public) |
 | `registry` | string | — | Registre cible |
 | `image-name` | string | — | Nom image sans registre |
 | `dockerfile` | string | `Dockerfile` | Chemin du Dockerfile |
@@ -93,7 +93,34 @@ jobs:
 | `trivy-ignore-file` | string | `.trivyignore` | Fichier d'exceptions Trivy, passé à Trivy seulement s'il existe |
 | `free-disk-space` | bool | `false` | Libère l'espace du runner avant le build. À activer pour une image volumineuse : Trivy exporte l'image dans `/tmp` avant de l'analyser, et le cumul image de base + image construite + cache de build + export remplit un runner standard |
 | `with-sha-tag` | bool | `false` | Pousse en plus un tag portant le SHA court du commit. Désactivé par défaut : encombre le registre sans usage identifié |
-| `smoke-test-script` | string | `scripts/ci-smoke-test.sh` | Script de smoke test exécuté si présent |
+| `smoke-test-script` | string | `scripts/ci-smoke-test.sh` | Script de smoke test exécuté si présent. Reçoit l'image à tester dans `CI_IMAGE` et en premier argument |
+| `provenance-mode` | string | `min` | Attestation de provenance de l'image publiée : `min` ou `max` (détail complet du build). Toute autre valeur fait échouer le job avant le build |
+
+**Outputs**
+
+| Nom | Description |
+|-----|-------------|
+| `digest` | Digest de l'image publiée (`sha256:...`), vide si `push` vaut `false`. Repris aussi dans le résumé du run, sous la forme `registre/image@sha256:...` |
+
+Déployer par digest plutôt que par un tag mobile, qu'un run suivant peut
+réécrire :
+
+```yaml
+jobs:
+  docker:
+    uses: Extern-SN/github-workflows/.github/workflows/docker-build.yml@v1
+    with:
+      registry: docker.io
+      image-name: myorg/myapp
+    secrets:
+      registry-username: ${{ secrets.DOCKERHUB_USERNAME }}
+      registry-token: ${{ secrets.DOCKERHUB_TOKEN }}
+  deploy:
+    needs: docker
+    # ...
+    env:
+      IMAGE_REF: docker.io/myorg/myapp@${{ needs.docker.outputs.digest }}
+```
 
 **Secrets**
 
@@ -650,6 +677,9 @@ gh variable get CI_RUNNER_LABELS --org Extern-SN
 |-----|------|--------|-------------|
 | `runner` | string | `vars.CI_RUNNER_LABELS`, sinon `'["self-hosted","Linux","X64","ovh-ppr"]'` | Labels du runner, au format JSON |
 
+Exception : `docker-build.yml` lit d'abord `CI_BUILD_RUNNER_LABELS` (voir
+[Runner des builds d'image](#runner-des-builds-dimage--ci_build_runner_labels)).
+
 Trois règles :
 
 1. **Un dépôt appelant ne passe pas `runner:`.** Le passer fige ce dépôt et le
@@ -713,6 +743,59 @@ jobs:
 `name: ${{ matrix.runner && '...' }}` n'est pas décoratif : sans référence à
 `matrix` dans le nom, GitHub ajoute la valeur de la matrice au nom du check
 (`Lint (["self-hosted",...])`), même avec un `name:` explicite.
+
+### Runner des builds d'image : `CI_BUILD_RUNNER_LABELS`
+
+Les builds d'image coûtent l'essentiel du temps de CI : sur GitHub-hosted, ils
+épuisent le quota de minutes, et sur un runner léger, ils sont lents. Une
+seconde variable d'organisation les envoie sur des runners dédiés, sans
+toucher au reste du parc :
+
+```bash
+# Builds d'image sur les runners portant le label "build"
+gh variable set CI_BUILD_RUNNER_LABELS --org Extern-SN --visibility all --body '["self-hosted","Linux","X64","build"]'
+
+# Retour : les builds suivent à nouveau CI_RUNNER_LABELS
+gh variable delete CI_BUILD_RUNNER_LABELS --org Extern-SN
+```
+
+Seul `docker-build.yml` la lit, dans cet ordre :
+
+| Ordre | Source |
+|-------|--------|
+| 1 | `vars.CI_BUILD_RUNNER_LABELS` |
+| 2 | `vars.CI_RUNNER_LABELS` |
+| 3 | `'["self-hosted","Linux","X64","ovh-ppr"]'` |
+
+Tant que `CI_BUILD_RUNNER_LABELS` n'existe pas, rien ne change. Elle se
+surcharge par dépôt comme `CI_RUNNER_LABELS`, et prend le même format JSON.
+
+Les deux variables se combinent, par exemple les jobs légers sur GitHub-hosted
+(`CI_RUNNER_LABELS='"ubuntu-22.04"'`) et les builds sur un runner self-hosted
+(`CI_BUILD_RUNNER_LABELS`).
+
+**Le build n'attend pas les tests de lui-même.** Un appelant qui veut construire
+seulement après ses tests le déclare par `needs:` sur le job qui appelle
+`docker-build.yml` :
+
+```yaml
+jobs:
+  tests:
+    uses: Extern-SN/github-workflows/.github/workflows/php-tests.yml@v1
+  docker:
+    needs: tests
+    uses: Extern-SN/github-workflows/.github/workflows/docker-build.yml@v1
+```
+
+Un job de build écrit directement dans un dépôt reprend le motif matrice avec
+la même chaîne de repli :
+
+```yaml
+    strategy:
+      matrix:
+        runner: ["${{ vars.CI_BUILD_RUNNER_LABELS || vars.CI_RUNNER_LABELS || '[\"self-hosted\",\"Linux\",\"X64\",\"ovh-ppr\"]' }}"]
+    runs-on: ${{ fromJSON(matrix.runner) }}
+```
 
 ### Ce qu'il n'y a pas : un repli automatique
 

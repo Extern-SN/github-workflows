@@ -1,6 +1,6 @@
 # Entretien des registres d'images
 
-Trois scripts de parc pour tenir un dépôt Docker Hub. Ils s'utilisent **dans cet
+Des scripts de parc pour tenir un dépôt Docker Hub. Les trois premiers s'utilisent **dans cet
 ordre**, et l'ordre est le fond du sujet.
 
 | Script | Rôle | Écrit ? |
@@ -8,6 +8,8 @@ ordre**, et l'ordre est le fond du sujet.
 | `registre-inventaire.sh` | volume stocké, tags, statut actif/inactif | non |
 | `registre-references.sh` | tags réellement déployés, lus sur le cluster | non |
 | `registre-purge.sh` | retrait de tags, simulation par défaut | oui, avec `--execute` |
+| `registre-tag-digest.sh` | pose un tag (une version) sur une image existante, même digest | oui |
+| `registre-retention.sh` | applique une politique de rétention : lit les clusters, calcule la liste de conservation, appelle `registre-purge.sh` | par `registre-purge.sh`, avec `--execute` |
 
 ## L'ordre
 
@@ -34,6 +36,86 @@ L'étape 2 n'est pas une commodité. Elle existe parce qu'elle a manqué.
 >
 > Une question posée à quelqu'un rend **une** réponse. Un cluster en porte autant
 > qu'il a d'objets.
+
+## Politique de rétention : `registre-retention.sh`
+
+Pour l'entretien courant, `registre-retention.sh` enchaîne les étapes 2 à 4 à
+partir d'une politique, au lieu d'une liste écrite à la main.
+
+```bash
+# simulation, sur tous les clusters qui peuvent tirer l'image
+./registre-retention.sh monorg/monapp --contexte <cluster-prod> --contexte <cluster-preprod>
+
+# action, après relecture
+./registre-retention.sh monorg/monapp --contexte <cluster-prod> --contexte <cluster-preprod> --execute
+```
+
+La politique ne garde que **`dev` et les versions**. Tout autre tag est retiré.
+
+| Gardé | Réglage | Défaut |
+|---|---|---|
+| Pointeurs de la politique | `--pointeurs` | `dev` |
+| Dernières versions `X.Y.Z` de la majeure en cours | `--versions` | 5 |
+| Dernières versions de chaque majeure précédente | `--majeures-precedentes` | 1 |
+| Versions portant un digest déployé ou déclaré | lu sur les clusters, `--garder-digests` | toujours |
+| Tags de commit récents | `--sha-jours` | 0, aucun |
+| Tags gardés à la main | `--garder` | aucun |
+
+Exemple, dernière version `2.3.1` : gardés `2.3.1`, `2.3.0`, `2.2.2`, `2.2.1`,
+`2.2.0`, la dernière `1.x.y` et `dev`. Retirés : les autres versions, les tags
+de commit et tous les autres pointeurs (`latest`, `prod`, `recette`,
+`16-latest`, tags d'essai, noms de branche).
+
+**Exception, jamais contournée : un tag déployé n'est pas retiré.** Un workload
+sur `:latest` ou sans tag a `imagePullPolicy: Always` par défaut : il tire
+l'image à chaque démarrage. Sans le tag, son prochain redémarrage échoue
+(`ImagePullBackOff`), sur n'importe quel nœud. Le script affiche ces tags
+**BLOQUÉS** avec les workloads concernés.
+
+Pour les libérer, repasser chaque workload sur une version, ou sur le digest
+qu'il tourne déjà s'il ne doit pas évoluer :
+
+```bash
+# digest réellement tourné par le pod
+kubectl get pod -n <ns> -l <selecteur> -o jsonpath='{.items[0].status.containerStatuses[0].imageID}'
+# épingler ce digest, sans changer d'image
+kubectl set image deploy/<nom> -n <ns> <conteneur>=monorg/monapp@sha256:...
+```
+
+Le tag part à la purge suivante. Une image tirée par digest reste
+téléchargeable sans tag.
+
+**Second cas, signalé SANS VERSION : un digest déployé qu'aucune version ne
+porte garde ses autres tags.** Sans nom, l'image deviendrait un manifeste
+« sans tag », et le nettoyage de ces manifestes (plus bas) effacerait l'image
+en service. Pour libérer le tag, donner une version au digest, sans le
+reconstruire :
+
+```bash
+./registre-tag-digest.sh monorg/monapp sha256:... 1.0.0
+```
+
+Le script republie le manifeste octet pour octet et vérifie que le tag rend bien
+le digest. **Pas de `docker buildx imagetools create`** : sur un manifeste
+simple, il crée un nouvel index qui l'enveloppe, donc un autre digest, et le tag
+ne désigne plus l'image déployée. Avec les tags immuables, l'erreur ne se corrige
+plus.
+
+Pour les images anciennes, l'API de Docker Hub ne rend pas le digest des tags.
+Le script le lit alors dans le registre, et s'arrête s'il n'y parvient pas.
+
+> [!warning] Lire tous les clusters
+> Le script s'arrête si un contexte ne peut pas lister les objets de tous les
+> namespaces. Il ne peut pas savoir qu'un cluster **manque** à la liste : un
+> cluster oublié dans `--contexte`, ce sont ses images déployées qui partent.
+
+Le script calcule seulement. La décision et la suppression restent celles de
+`registre-purge.sh`, simulation par défaut, dont il affiche le tableau. Il lui
+nomme explicitement chaque pointeur à retirer : la règle 2 ci-dessous reste
+vraie pour une purge écrite à la main.
+
+Seuls les tags que Docker Hub déclare actifs sont considérés : un tag inactif
+n'est ni gardé ni retiré.
 
 ## Les deux règles de la purge
 
@@ -104,8 +186,23 @@ quand un déploiement affirme tourner sur `2.1.1` sans que rien ne prouve que le
 
 > [!warning] Ne jamais activer la règle par défaut `.*`
 > Elle couvrirait `dev` et `latest`, mutables par conception, et casserait le
-> pipeline au premier build. La règle utile ne vise que les versions :
-> `^[0-9]+\.[0-9]+\.[0-9]+$`.
+> pipeline au premier build. La règle utile ne vise que les versions, versions
+> candidates comprises : `^[0-9]+\.[0-9]+\.[0-9]+(-.+)?$`.
+
+Conséquence voulue : republier une version existante échoue, y compris en
+relançant un job de publication déjà passé. On corrige une version en publiant
+la suivante.
+
+L'activation par l'API passe par une route dédiée. La route générique du dépôt
+répond `200` sans rien changer :
+
+```bash
+curl -X PATCH -H "Authorization: JWT $jwt" -H 'Content-Type: application/json' \
+  -d '{"immutable_tags":true,"immutable_tags_rules":["^[0-9]+\\.[0-9]+\\.[0-9]+(-.+)?$"]}' \
+  https://hub.docker.com/v2/namespaces/monorg/repositories/monapp/immutabletags
+```
+
+Relire ensuite `immutable_tags_settings` sur `/v2/repositories/monorg/monapp/`.
 
 ## Authentification
 
