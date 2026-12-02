@@ -30,7 +30,7 @@ Outils de parc, exécutés à la main, hors CI.
 
 | Dossier | Description |
 |---------|-------------|
-| `scripts/registre/` | Inventaire et purge des tags d'un dépôt Docker Hub, liste de conservation construite sur le cluster |
+| `scripts/registre/` | Inventaire, purge et politique de rétention des tags d'un dépôt Docker Hub, liste de conservation construite sur les clusters |
 | `scripts/labels/` | Pose les cinq labels de release du Groupe sur un dépôt, à l'adoption de la chaîne |
 
 ### scripts/labels/creer-labels.sh

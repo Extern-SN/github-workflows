@@ -15,6 +15,26 @@ au 2026-09-14.
 
 ## [Non publié]
 
+## [v1.11.0] - 2026-12-02
+
+### Ajouté
+
+- `scripts/registre/registre-retention.sh` : applique une politique de
+  rétention à un dépôt Docker Hub. Gardés : `dev`, les 5 dernières versions de
+  la majeure en cours, la dernière de chaque majeure précédente, les tags de
+  commit de moins de 30 jours, et tout ce que les clusters déploient, par tag
+  ou par digest. Retirés : le reste des versions, les vieux tags de commit, et
+  `latest` s'il n'est déployé nulle part. Chaque seuil se règle. Le script
+  s'arrête si un cluster ne peut pas être lu entièrement, puis confie la
+  décision et la suppression à `registre-purge.sh`, en simulation par défaut.
+
+### Corrigé
+
+- `scripts/registre/registre-references.sh` : une image déployée par digest
+  (`depot@sha256:...` ou `depot:tag@sha256:...`) rendait un morceau de
+  l'empreinte au lieu du tag. Le script rend désormais le tag s'il y en a un,
+  et le digest sur une ligne `sha256:...`, que `registre-purge.sh` ignore.
+
 ## [v1.10.0] - 2026-11-30
 
 ### Ajouté
