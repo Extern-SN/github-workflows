@@ -225,7 +225,7 @@ if [ -n "$sans_version" ]; then
   echo "Lui donner un numero de version, puis ces tags partiront a la purge suivante :"
   printf '%s' "$sans_version" | while IFS=$'\t' read -r dg tags; do
     echo "  ${tags}  (${dg:0:19}...)"
-    echo "    docker buildx imagetools create -t ${CIBLE}:X.Y.Z ${CIBLE}@${dg}"
+    echo "    $(dirname "$0")/registre-tag-digest.sh ${CIBLE} ${dg} X.Y.Z"
   done
 fi
 echo

@@ -1,6 +1,6 @@
 # Entretien des registres d'images
 
-Trois scripts de parc pour tenir un dépôt Docker Hub. Ils s'utilisent **dans cet
+Des scripts de parc pour tenir un dépôt Docker Hub. Les trois premiers s'utilisent **dans cet
 ordre**, et l'ordre est le fond du sujet.
 
 | Script | Rôle | Écrit ? |
@@ -8,6 +8,7 @@ ordre**, et l'ordre est le fond du sujet.
 | `registre-inventaire.sh` | volume stocké, tags, statut actif/inactif | non |
 | `registre-references.sh` | tags réellement déployés, lus sur le cluster | non |
 | `registre-purge.sh` | retrait de tags, simulation par défaut | oui, avec `--execute` |
+| `registre-tag-digest.sh` | pose un tag (une version) sur une image existante, même digest | oui |
 | `registre-retention.sh` | applique une politique de rétention : lit les clusters, calcule la liste de conservation, appelle `registre-purge.sh` | par `registre-purge.sh`, avec `--execute` |
 
 ## L'ordre
@@ -91,8 +92,14 @@ en service. Pour libérer le tag, donner une version au digest, sans le
 reconstruire :
 
 ```bash
-docker buildx imagetools create -t monorg/monapp:1.0.0 monorg/monapp@sha256:...
+./registre-tag-digest.sh monorg/monapp sha256:... 1.0.0
 ```
+
+Le script republie le manifeste octet pour octet et vérifie que le tag rend bien
+le digest. **Pas de `docker buildx imagetools create`** : sur un manifeste
+simple, il crée un nouvel index qui l'enveloppe, donc un autre digest, et le tag
+ne désigne plus l'image déployée. Avec les tags immuables, l'erreur ne se corrige
+plus.
 
 Pour les images anciennes, l'API de Docker Hub ne rend pas le digest des tags.
 Le script le lit alors dans le registre, et s'arrête s'il n'y parvient pas.

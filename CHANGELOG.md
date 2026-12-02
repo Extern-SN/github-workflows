@@ -31,6 +31,11 @@ au 2026-09-14.
   script s'arrête si un cluster ne peut pas être lu entièrement, puis confie la
   suppression à `registre-purge.sh`, en simulation par défaut.
 
+- `scripts/registre/registre-tag-digest.sh` : pose un tag sur une image
+  existante en republiant son manifeste à l'identique, et vérifie que le tag
+  rend le même digest. Sert à donner une version à une image déployée qui n'en
+  a pas.
+
 ### Corrigé
 
 - `scripts/registre/registre-references.sh` : une image déployée par digest
