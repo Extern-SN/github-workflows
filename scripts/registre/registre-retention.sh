@@ -38,6 +38,10 @@
 # De meme, un digest deploye qu'aucune version ne porte garde ses autres tags :
 # sans nom, il deviendrait un manifeste "sans tag", et le nettoyage de ces
 # manifestes effacerait l'image en service. Le script le signale SANS VERSION.
+# Un digest deploye qu'aucun tag ne designe deja plus est signale SANS TAG.
+#
+# Un digest est reconnu comme index ou comme manifeste d'architecture contenu
+# dans un index : les tags de cet index le portent.
 #
 # Ce script calcule seulement. La decision et la suppression passent par
 # registre-purge.sh, simulation par defaut.
@@ -89,8 +93,9 @@ trap 'rm -rf "$travail"' EXIT
 garder="$travail/garder"; retirer="$travail/retirer"; refs="$travail/refs"; objets="$travail/objets"
 : > "$garder"; : > "$retirer"; : > "$refs"; : > "$objets"
 
-# 1. Ce que les clusters deploient. Acces verifie d'abord : registre-references.sh
-#    tolere un kubectl en echec, ce script non.
+# 1. Ce que les clusters deploient. Droits verifies d'abord, puis lecture en mode
+#    strict : registre-references.sh tolere par defaut un kubectl en echec, ce
+#    script non, meme si le cluster tombe entre le controle et la lecture.
 for ctx in "${CONTEXTES[@]}"; do
   for objet in deployments statefulsets daemonsets cronjobs; do
     if [ "$(kubectl --context "$ctx" auth can-i list "$objet" --all-namespaces 2>/dev/null)" != "yes" ]; then
@@ -100,14 +105,16 @@ for ctx in "${CONTEXTES[@]}"; do
     fi
   done
   echo "# cluster ${ctx}" >&2
-  "$ICI/registre-references.sh" "$CIBLE" "$ctx" >> "$refs" 2> >(tee -a "$objets" >&2) \
+  REGISTRE_STRICT=1 "$ICI/registre-references.sh" "$CIBLE" "$ctx" >> "$refs" 2> >(tee -a "$objets" >&2) \
     || { echo "ARRET : lecture de ${ctx} en echec" >&2; exit 1; }
 done
 sort -u -o "$refs" "$refs"
 deployes=$(grep -v '^sha256:' "$refs" || true)
 digests_gardes=$( { grep '^sha256:' "$refs" || true; printf '%s\n' "${GARDER_DIGESTS[@]+"${GARDER_DIGESTS[@]}"}"; } | sed '/^$/d' | sort -u)
 
-# 2. Inventaire du depot : nom, digest, date du dernier push.
+# 2. Inventaire du depot : nom, digest, date du dernier push, et digests des
+#    manifestes d'architecture qu'il contient. Un cluster peut designer l'un
+#    de ceux-ci plutot que l'index (imageID d'un pod, epinglage a la main).
 cfg="$HOME/.docker/config.json"
 couple=$(jq -r '.auths["https://index.docker.io/v1/"].auth // empty' "$cfg" 2>/dev/null | base64 -d 2>/dev/null || true)
 [ -n "$couple" ] || { echo "identifiants absents, lancez : docker login" >&2; exit 1; }
@@ -123,7 +130,8 @@ while [ -n "$url" ] && [ "$url" != "null" ]; do
   echo "$page" | jq -e '.results' >/dev/null 2>&1 || { echo "reponse inattendue de l'API tags" >&2; exit 1; }
   echo "$page" | jq -r '.results[] | select((.tag_status // .status // "active") == "active")
     | [.name, (.digest // "-"),
-       ((.tag_last_pushed // .last_updated // "") | sub("\\.[0-9]+Z$"; "Z") | (try fromdate catch 0))]
+       ((.tag_last_pushed // .last_updated // "") | sub("\\.[0-9]+Z$"; "Z") | (try fromdate catch 0)),
+       ([.images[]?.digest // empty] | if length > 0 then join(",") else "-" end)]
     | @tsv' >> "$inv"
   url=$(echo "$page" | jq -r '.next')
 done
@@ -136,14 +144,14 @@ if awk -F'\t' '$2 == "-"' "$inv" | grep -q .; then
     "https://auth.docker.io/token?service=registry.docker.io&scope=repository:${NS}/${REPO}:pull" | jq -r '.token // empty')
   [ -n "$jeton" ] || { echo "ARRET : jeton du registre refuse, digests inconnus" >&2; exit 1; }
   accept='application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.docker.distribution.manifest.v2+json, application/vnd.oci.image.manifest.v1+json'
-  while IFS=$'\t' read -r nom dg date; do
+  while IFS=$'\t' read -r nom dg date enfants; do
     if [ "$dg" = "-" ]; then
       dg=$(curl_secret "Authorization: Bearer ${jeton}" -sSI -H "Accept: ${accept}" \
              "https://registry-1.docker.io/v2/${NS}/${REPO}/manifests/${nom}" \
            | tr -d '\r' | awk -F': ' 'tolower($1) == "docker-content-digest" {print $2}')
       [ -n "$dg" ] || { echo "ARRET : digest de ${nom} illisible" >&2; exit 1; }
     fi
-    printf '%s\t%s\t%s\n' "$nom" "$dg" "$date"
+    printf '%s\t%s\t%s\t%s\n' "$nom" "$dg" "$date" "${enfants:--}"
   done < "$inv" > "$inv.n" || exit 1
   mv "$inv.n" "$inv"
 fi
@@ -152,10 +160,17 @@ fi
 semver='^[0-9]+\.[0-9]+\.[0-9]+$'
 printf '%s\n' "${POINTEURS_GARDES[@]}" "${GARDER[@]+"${GARDER[@]}"}" | sed '/^$/d' >> "$garder"
 
+# Tags qui portent un digest : comme index (colonne 2) ou comme manifeste
+# d'architecture contenu dans l'index (colonne 4).
+tags_du_digest() {
+  awk -F'\t' -v d="$1" '$2 == d {print $1; next}
+    {n = split($4, e, ","); for (i = 1; i <= n; i++) if (e[i] == d) {print $1; next}}' "$inv"
+}
+
 # Versions portant un digest deploye ou declare : gardees meme anciennes.
 if [ -n "$digests_gardes" ]; then
-  awk -F'\t' 'NR==FNR {d[$1]=1; next} ($2 in d) {print $1}' \
-    <(printf '%s\n' "$digests_gardes") "$inv" | grep -E "$semver" >> "$garder" || true
+  while read -r dg; do tags_du_digest "$dg"; done <<< "$digests_gardes" \
+    | grep -E "$semver" >> "$garder" || true
 fi
 
 # Versions X.Y.Z : N dernieres de la majeure en cours, M de chaque precedente.
@@ -183,11 +198,13 @@ cut -f1 "$inv" | grep -vE "$semver" | grep -vxF -f "$garder" > "$retirer" || tru
 # deviendrait un manifeste "sans tag", et le nettoyage de ces manifestes
 # effacerait l'image en service.
 cp "$retirer" "$retirer.politique"
-sans_version=""
+sans_version=""; sans_tag=""
 if [ -n "$digests_gardes" ]; then
   while read -r dg; do
-    tags_dg=$(awk -F'\t' -v d="$dg" '$2 == d {print $1}' "$inv")
-    [ -n "$tags_dg" ] || continue
+    tags_dg=$(tags_du_digest "$dg")
+    # Aucun tag ne le designe : rien a retirer, mais l'image en service n'est
+    # plus protegee que par l'absence de nettoyage des manifestes sans tag.
+    [ -n "$tags_dg" ] || { sans_tag+="${dg}"$'\n'; continue; }
     printf '%s\n' "$tags_dg" | grep -qxF -f "$garder" && continue
     printf '%s\n' "$tags_dg" >> "$garder"
     sans_version+="${dg}"$'\t'"$(printf '%s\n' "$tags_dg" | paste -sd, -)"$'\n'
@@ -230,7 +247,20 @@ if [ -n "$sans_version" ]; then
   echo "Lui donner un numero de version, puis ces tags partiront a la purge suivante :"
   printf '%s' "$sans_version" | while IFS=$'\t' read -r dg tags; do
     echo "  ${tags}  (${dg:0:19}...)"
-    echo "    $(dirname "$0")/registre-tag-digest.sh ${CIBLE} ${dg} X.Y.Z"
+    echo "    ${ICI}/registre-tag-digest.sh ${CIBLE} ${dg} X.Y.Z"
+  done
+fi
+if [ -n "$sans_tag" ]; then
+  echo
+  echo "SANS TAG : digest deploye ou declare qu'aucun tag ne designe plus."
+  echo "Rien a retirer, mais l'image n'existe plus que comme manifeste \"sans tag\" :"
+  echo "ne pas vider cette page de Docker Hub. Cause habituelle : un tag mobile"
+  echo "(dev, latest) republie depuis l'epinglage, ou un digest declare perime."
+  echo "Lui donner une version, ou repasser le workload sur une version :"
+  printf '%s' "$sans_tag" | while read -r dg; do
+    echo "  ${dg:0:19}..."
+    grep '^#   ' "$objets" | sed 's/^#   //' | grep -F "@${dg}" | cut -f1 | sort -u | sed 's/^/    /'
+    echo "    ${ICI}/registre-tag-digest.sh ${CIBLE} ${dg} X.Y.Z"
   done
 fi
 echo

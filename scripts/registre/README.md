@@ -82,8 +82,9 @@ kubectl get pod -n <ns> -l <selecteur> -o jsonpath='{.items[0].status.containerS
 kubectl set image deploy/<nom> -n <ns> <conteneur>=monorg/monapp@sha256:...
 ```
 
-Le tag part à la purge suivante. Une image tirée par digest reste
-téléchargeable sans tag.
+Le tag part à la purge suivante **si une version porte ce digest**. Sinon, le
+digest est signalé SANS VERSION (ci-dessous) et ses tags restent : il faut
+d'abord lui donner une version.
 
 **Second cas, signalé SANS VERSION : un digest déployé qu'aucune version ne
 porte garde ses autres tags.** Sans nom, l'image deviendrait un manifeste
@@ -101,13 +102,32 @@ simple, il crée un nouvel index qui l'enveloppe, donc un autre digest, et le ta
 ne désigne plus l'image déployée. Avec les tags immuables, l'erreur ne se corrige
 plus.
 
+**Troisième cas, signalé SANS TAG : un digest déployé qu'aucun tag ne désigne
+plus.** Rien n'est à retirer, mais l'image n'existe plus que comme manifeste
+« sans tag » et partirait avec un nettoyage de ces manifestes. Cause habituelle :
+un tag mobile (`dev`, `latest`) republié depuis l'épinglage, ou un digest
+déclaré dans `--garder-digests` qui n'existe plus. Le script liste les workloads
+concernés et la commande `registre-tag-digest.sh` qui lui redonne une version.
+
+Un digest est reconnu qu'il désigne l'index d'images ou l'un des manifestes
+d'architecture qu'il contient (ce que rend parfois l'`imageID` d'un pod) : les
+tags de l'index le portent.
+
 Pour les images anciennes, l'API de Docker Hub ne rend pas le digest des tags.
 Le script le lit alors dans le registre, et s'arrête s'il n'y parvient pas.
 
 > [!warning] Lire tous les clusters
 > Le script s'arrête si un contexte ne peut pas lister les objets de tous les
-> namespaces. Il ne peut pas savoir qu'un cluster **manque** à la liste : un
-> cluster oublié dans `--contexte`, ce sont ses images déployées qui partent.
+> namespaces, ou si la lecture elle-même échoue (`registre-references.sh` en
+> mode strict, `REGISTRE_STRICT=1`). Il ne peut pas savoir qu'un cluster
+> **manque** à la liste : un cluster oublié dans `--contexte`, ce sont ses
+> images déployées qui partent.
+
+Objets lus : Deployment, StatefulSet, DaemonSet et CronJob, conteneurs et
+conteneurs d'init. **Objets non lus** : les ReplicaSets d'historique (une
+version retirée ne permet plus `kubectl rollout undo` vers elle), les Jobs et
+les Pods créés sans contrôleur. Un tag qu'ils utilisent se protège avec
+`--garder`, un digest avec `--garder-digests`.
 
 Le script calcule seulement. La décision et la suppression restent celles de
 `registre-purge.sh`, simulation par défaut, dont il affiche le tableau. Il lui
