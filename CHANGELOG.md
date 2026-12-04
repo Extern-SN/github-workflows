@@ -66,6 +66,9 @@ au 2026-09-14.
   (`depot@sha256:...` ou `depot:tag@sha256:...`) rendait un morceau de
   l'empreinte au lieu du tag. Le script rend désormais le tag s'il y en a un,
   et le digest sur une ligne `sha256:...`, que `registre-purge.sh` ignore.
+- `scripts/registre/` : le mot de passe Docker Hub et les jetons ne passent
+  plus en argument de `curl` (lisibles par tout utilisateur de la machine avec
+  `ps`), mais par son fichier de configuration (`-K`) et par l'entrée standard.
 
 ### Documentation
 
