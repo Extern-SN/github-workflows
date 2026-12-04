@@ -15,6 +15,18 @@ au 2026-09-14.
 
 ## [Non publié]
 
+### Ajouté
+
+- `gitops-image.yml` : nouveau workflow réutilisable qui inscrit l'empreinte
+  d'une image publiée dans un dépôt d'infrastructure GitOps. Il appelle le
+  script de ce dépôt, puis pousse un commit (préproduction) ou ouvre une PR
+  (production) selon sa réponse, et notifie Teams. La CI d'une application
+  ne détient ainsi aucun credentiel de cluster : c'est l'outil GitOps qui
+  déploie. Effet pour les dépôts consommateurs : aucun tant qu'ils ne
+  l'appellent pas.
+- `docker-build.yml` : sortie `digest`, l'empreinte de l'image publiée. Ajout
+  sans effet sur les appelants existants.
+
 ## [v1.8.4] - 2026-10-22
 
 ### Corrigé

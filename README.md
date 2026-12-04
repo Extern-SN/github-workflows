@@ -12,6 +12,7 @@ Workflows GitHub Actions réutilisables pour tous les services Extern SN.
 | Fichier | Description |
 |---------|-------------|
 | `docker-build.yml` | Build Docker + Trivy + push avec attestations |
+| `gitops-image.yml` | Inscription de l'empreinte d'une image publiée dans un dépôt d'infrastructure GitOps |
 | `php-tests.yml` | Tests PHPUnit (sans base de données) |
 | `php-tests-db.yml` | Tests PHPUnit avec service de base de données |
 | `js-tests.yml` | Tests JavaScript/TypeScript avec couverture |
@@ -117,6 +118,106 @@ Le webhook reçoit un JSON simple, volontairement agnostique du provider:
   "message": "Docker build workflow failed for owner/repo on dev"
 }
 ```
+
+**Output**
+
+| Nom | Description |
+|-----|-------------|
+| `digest` | Empreinte de l'image publiée (`sha256:...`), vide si `push` vaut `false`. À passer à [`gitops-image.yml`](#gitops-imageyml) |
+
+---
+
+## gitops-image.yml
+
+Inscrit l'empreinte d'une image que `docker-build.yml` vient de publier dans un
+dépôt d'infrastructure GitOps. L'outil GitOps (Fleet, Argo CD, Flux) déploie
+ensuite depuis le cluster : la CI de l'application ne détient aucun
+credentiel de cluster, et Git sait quelle image tourne.
+
+```yaml
+jobs:
+  docker:
+    uses: Extern-SN/github-workflows/.github/workflows/docker-build.yml@v1
+    with:
+      registry: docker.io
+      image-name: mon-org/mon-app
+      push: ${{ github.event_name == 'push' }}
+    secrets:
+      registry-username: ${{ secrets.DOCKERHUB_USERNAME }}
+      registry-token: ${{ secrets.DOCKERHUB_TOKEN }}
+
+  gitops:
+    needs: docker
+    if: github.event_name == 'push' && github.ref == 'refs/heads/dev'
+    uses: Extern-SN/github-workflows/.github/workflows/gitops-image.yml@v1
+    with:
+      infra-repository: mon-org/infra
+      overlay: clusters/preprod/mon-app/app
+      image: mon-org/mon-app
+      digest: ${{ needs.docker.outputs.digest }}
+    secrets:
+      infra-token: ${{ secrets.GITOPS_INFRA_TOKEN }}
+      teams-webhook: ${{ secrets.GITOPS_TEAMS_WEBHOOK }}
+```
+
+Une application qui déploie en préproduction depuis `dev` et en production
+depuis `main` déclare deux jobs `gitops`, un par branche, chacun avec
+l'overlay de son environnement.
+
+**Inputs**
+
+| Nom | Type | Défaut | Description |
+|-----|------|--------|-------------|
+| `runner` | string | variable d'org `CI_RUNNER_LABELS` | [Runner d'exécution](#choix-du-runner-entrée-runner). Ne pas passer (sauf dépôt public) |
+| `infra-repository` | string | requis | Dépôt d'infrastructure, `organisation/depot` |
+| `infra-branch` | string | `main` | Branche suivie par l'outil GitOps |
+| `overlay` | string | requis | Overlay Kustomize à faire avancer, relatif à la racine du dépôt d'infrastructure |
+| `image` | string | requis | Nom de l'image tel que déclaré dans la section `images:` de l'overlay |
+| `digest` | string | requis | Empreinte publiée, `sha256:<64 hexadécimaux>`. Un tag est refusé |
+| `script` | string | `scripts/gitops/mettre-a-jour-image.py` | Script du dépôt d'infrastructure qui modifie l'overlay (contrat ci-dessous) |
+| `kubectl-version` | string | `v1.31.13` | Version de kubectl, utilisée par le script pour vérifier le rendu |
+
+**Secrets**
+
+| Nom | Requis | Description |
+|-----|--------|-------------|
+| `infra-token` | oui | Jeton GitHub App ou jeton à granularité fine, **limité au dépôt d'infrastructure**, avec `contents: write` et `pull-requests: write`. Aucun accès à un cluster |
+| `teams-webhook` | non | URL d'un webhook Workflows Microsoft Teams. Absent : pas de notification |
+
+**Outputs** : `mode` (`direct` ou `pr`), `cluster`, `modifie` (`oui` ou `non`),
+`url` (commit poussé ou pull request ouverte).
+
+**Contrat du script.** Le workflow ne décide pas lui-même de ce qui est permis :
+il appelle `python3 <script> <overlay> <image> <digest>` depuis la racine du
+dépôt d'infrastructure, avec PyYAML et kubectl disponibles. Le script modifie
+l'overlay et écrit sur sa sortie standard trois lignes `clé=valeur` :
+
+| Clé | Valeurs | Effet dans le workflow |
+|-----|---------|------------------------|
+| `cluster` | nom du cluster | titre du commit, notification |
+| `mode` | `direct` ou `pr` | `direct` : commit poussé sur `infra-branch`. `pr` : branche `gitops/<cluster>/<image>-<empreinte>` et pull request |
+| `modifie` | `oui` ou `non` | `non` : l'overlay pointait déjà sur cette empreinte, rien n'est poussé |
+
+Le script porte les règles de sécurité du dépôt d'infrastructure : refuser un
+overlay qui n'est pas suivi, une image qui n'y est pas déjà déclarée, et
+choisir `pr` pour un environnement qui exige une revue. Un code de sortie non
+nul fait échouer le job.
+
+**Comportement**
+
+- En mode `direct`, un push refusé (une autre application a poussé entre-temps)
+  repart de la tête distante et rejoue le script, trois fois au plus.
+- En mode `pr`, une branche déjà présente pour la même empreinte signifie
+  qu'un run précédent a ouvert la PR : rien n'est dupliqué.
+- Le jeton n'est jamais persisté dans le checkout. Il passe par en-tête aux
+  seules commandes qui écrivent.
+- La notification Teams part quand l'overlay a changé, et en cas d'échec.
+  Une notification refusée par le webhook ne fait pas échouer le job.
+
+**Risque à connaître.** Sans protection de branche sur le dépôt
+d'infrastructure, `infra-token` peut techniquement pousser n'importe quel
+contenu sur `infra-branch`, pas seulement une empreinte. Le limiter à ce seul
+dépôt, et garder une revue (mode `pr`) pour la production.
 
 ---
 
