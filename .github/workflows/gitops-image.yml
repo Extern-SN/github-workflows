@@ -1,0 +1,343 @@
+name: GitOps Image
+
+# Inscrit l'empreinte d'une image publiée dans un dépôt d'infrastructure
+# GitOps, pour que l'outil GitOps (Fleet, Argo CD, Flux) la déploie.
+#
+# La CI d'une application ne contacte jamais un cluster : elle modifie le
+# dépôt d'infrastructure, et c'est l'outil GitOps, depuis le cluster, qui
+# applique. Git sait ainsi ce qui tourne, et un retour arrière est un revert.
+#
+# Le travail sur le dépôt d'infrastructure est délégué à un script de ce
+# dépôt (entrée "script"), qui garde ses propres règles : empreinte
+# obligatoire, image déjà déclarée, overlay suivi. Ce workflow ne fait que
+# l'appeler, puis committer, pousser ou ouvrir une PR selon sa réponse.
+# Contrat du script : README, section "gitops-image.yml".
+
+on:
+  workflow_call:
+    inputs:
+      runner:
+        description: >
+          Labels du runner au format JSON, par exemple ["self-hosted","linux"],
+          ou une chaîne JSON pour un runner unique : "ubuntu-22.04".
+          Ne pas la passer : le défaut lit la variable d'organisation
+          CI_RUNNER_LABELS, point unique de bascule du parc (README, section
+          "Choix du runner"), et se rabat sur le runner self-hosted du Groupe
+          si elle est absente. La passer court-circuite cette variable.
+        type: string
+        required: false
+        default: ${{ vars.CI_RUNNER_LABELS || '["self-hosted","Linux","X64","ovh-ppr"]' }}
+      infra-repository:
+        description: 'Dépôt d''infrastructure GitOps, au format organisation/depot'
+        type: string
+        required: true
+      infra-branch:
+        description: 'Branche suivie par l''outil GitOps dans le dépôt d''infrastructure'
+        type: string
+        default: 'main'
+      overlay:
+        description: 'Chemin de l''overlay Kustomize à faire avancer, relatif à la racine du dépôt d''infrastructure'
+        type: string
+        required: true
+      image:
+        description: 'Nom de l''image tel que déclaré dans la section images: de l''overlay (sans tag ni empreinte)'
+        type: string
+        required: true
+      digest:
+        description: 'Empreinte publiée, sha256:<64 hexadécimaux> (sortie "digest" de docker-build.yml)'
+        type: string
+        required: true
+      script:
+        description: 'Script du dépôt d''infrastructure qui modifie l''overlay'
+        type: string
+        default: 'scripts/gitops/mettre-a-jour-image.py'
+      kubectl-version:
+        description: 'Version de kubectl, utilisée par le script pour vérifier le rendu de l''overlay'
+        type: string
+        default: 'v1.31.13'
+    secrets:
+      infra-token:
+        description: 'Jeton limité au dépôt d''infrastructure : contents et pull-requests en écriture'
+        required: true
+      teams-webhook:
+        description: 'URL d''un webhook Workflows Microsoft Teams. Absent : pas de notification'
+        required: false
+    outputs:
+      mode:
+        description: 'direct (commit poussé sur la branche suivie) ou pr (pull request ouverte)'
+        value: ${{ jobs.inscrire.outputs.mode }}
+      cluster:
+        description: 'Cluster visé, tel que le script le rapporte'
+        value: ${{ jobs.inscrire.outputs.cluster }}
+      modifie:
+        description: 'oui si l''overlay a changé, non s''il pointait déjà sur cette empreinte'
+        value: ${{ jobs.inscrire.outputs.modifie }}
+      url:
+        description: 'Lien du commit poussé ou de la pull request ouverte'
+        value: ${{ jobs.inscrire.outputs.url }}
+
+permissions: {}
+
+jobs:
+  inscrire:
+    name: Inscrire l'image dans le dépôt GitOps
+    runs-on: ${{ fromJSON(inputs.runner) }}
+    timeout-minutes: 10
+    # Le jeton du dépôt appelant ne sert à rien ici : seul infra-token écrit,
+    # et seulement dans le dépôt d'infrastructure.
+    permissions: {}
+    outputs:
+      mode: ${{ steps.inscrire.outputs.mode }}
+      cluster: ${{ steps.inscrire.outputs.cluster }}
+      modifie: ${{ steps.inscrire.outputs.modifie }}
+      url: ${{ steps.inscrire.outputs.url }}
+
+    steps:
+      - name: Vérifie les outils attendus
+        run: |
+          manquants=""
+          for outil in git curl base64; do
+            command -v "$outil" >/dev/null 2>&1 || manquants="$manquants $outil"
+          done
+          if [ -n "$manquants" ]; then
+            echo "::error title=Outils manquants sur le runner::Absents :$manquants. Les installer sur le runner self-hosted, ou appeler ce workflow avec runner: '\"ubuntu-22.04\"'."
+            exit 1
+          fi
+
+      # Les entrées finissent dans un chemin, un nom de branche et un message de
+      # commit : on refuse tôt tout ce qui n'a pas la forme attendue, plutôt que
+      # de compter sur chaque commande pour s'en défendre.
+      - name: Vérifie les entrées
+        env:
+          INFRA_REPOSITORY: ${{ inputs.infra-repository }}
+          INFRA_BRANCH: ${{ inputs.infra-branch }}
+          OVERLAY: ${{ inputs.overlay }}
+          IMAGE: ${{ inputs.image }}
+          DIGEST: ${{ inputs.digest }}
+          SCRIPT: ${{ inputs.script }}
+        run: |
+          erreur() { echo "::error title=Entrée invalide::$1"; exit 1; }
+          [[ "$INFRA_REPOSITORY" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || erreur "infra-repository attendu au format organisation/depot"
+          [[ "$INFRA_BRANCH" =~ ^[A-Za-z0-9._/-]+$ ]] || erreur "infra-branch contient des caractères non admis"
+          [[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]] || erreur "digest attendu au format sha256:<64 hexadécimaux>, reçu « $DIGEST ». Un tag ne dit pas ce qui tourne."
+          [[ "$IMAGE" =~ ^[a-z0-9][a-z0-9._/:-]*$ ]] || erreur "image contient des caractères non admis"
+          for chemin in "$OVERLAY" "$SCRIPT"; do
+            [[ "$chemin" =~ ^[A-Za-z0-9._/-]+$ ]] || erreur "chemin « $chemin » non admis"
+            [[ "$chemin" != /* && "$chemin" != *..* ]] || erreur "chemin « $chemin » hors du dépôt d'infrastructure"
+          done
+
+      - name: Setup Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+
+      # Épinglé par hash : le script du dépôt d'infrastructure en dépend, et une
+      # version substituée en amont s'exécuterait avec le jeton d'écriture.
+      # Hash de la roue cp312 manylinux x86_64, comme scripts/ci/requirements.txt.
+      - name: Installe PyYAML
+        run: |
+          printf '%s\n' 'PyYAML==6.0.2 --hash=sha256:80bab7bfc629882493af4aa31a4cfa43a4c57c83813253626916b8c7ada83476' \
+            > "$RUNNER_TEMP/gitops-requirements.txt"
+          pip install --disable-pip-version-check --require-hashes --no-deps \
+            -r "$RUNNER_TEMP/gitops-requirements.txt"
+
+      - name: Installe kubectl
+        uses: azure/setup-kubectl@bda439f5f36b99b262ebdcd3613869bddb064c8e  # v5.2.0
+        with:
+          version: ${{ inputs.kubectl-version }}
+
+      # Sans credentiel persistant : le jeton n'est passé qu'aux commandes git
+      # qui en ont besoin, par en-tête, et masqué dans les journaux.
+      - name: Checkout du dépôt d'infrastructure
+        uses: actions/checkout@v7
+        with:
+          repository: ${{ inputs.infra-repository }}
+          ref: ${{ inputs.infra-branch }}
+          token: ${{ secrets.infra-token }}
+          path: infra
+          persist-credentials: false
+
+      - name: Inscrit l'image
+        id: inscrire
+        working-directory: infra
+        env:
+          INFRA_TOKEN: ${{ secrets.infra-token }}
+          INFRA_REPOSITORY: ${{ inputs.infra-repository }}
+          INFRA_BRANCH: ${{ inputs.infra-branch }}
+          OVERLAY: ${{ inputs.overlay }}
+          IMAGE: ${{ inputs.image }}
+          DIGEST: ${{ inputs.digest }}
+          SCRIPT: ${{ inputs.script }}
+          SOURCE_REPOSITORY: ${{ github.repository }}
+          SOURCE_SHA: ${{ github.sha }}
+          SOURCE_REF: ${{ github.ref_name }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          SERVER_URL: ${{ github.server_url }}
+          API_URL: ${{ github.api_url }}
+        run: |
+          set -Eeuo pipefail
+
+          [ -f "$SCRIPT" ] || { echo "::error title=Script absent::$SCRIPT n'existe pas dans $INFRA_REPOSITORY@$INFRA_BRANCH"; exit 1; }
+
+          auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$INFRA_TOKEN" | base64 | tr -d '\n')"
+          echo "::add-mask::${auth#AUTHORIZATION: basic }"
+          git_auth() { git -c http.extraheader="$auth" "$@"; }
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          court="${DIGEST#sha256:}"
+          court="${court:0:12}"
+          nom_image="${IMAGE##*/}"
+          nom_image="${nom_image%%:*}"
+
+          # Appelle le script et lit sa réponse clé=valeur, sans l'évaluer.
+          inscrire() {
+            sortie="$(python3 "$SCRIPT" "$OVERLAY" "$IMAGE" "$DIGEST")"
+            cluster="$(sed -n 's/^cluster=//p' <<<"$sortie")"
+            mode="$(sed -n 's/^mode=//p' <<<"$sortie")"
+            modifie="$(sed -n 's/^modifie=//p' <<<"$sortie")"
+            [[ "$cluster" =~ ^[A-Za-z0-9._-]+$ ]] || { echo "::error title=Réponse du script invalide::cluster « $cluster »"; exit 1; }
+            [[ "$mode" == direct || "$mode" == pr ]] || { echo "::error title=Réponse du script invalide::mode « $mode »"; exit 1; }
+            [[ "$modifie" == oui || "$modifie" == non ]] || { echo "::error title=Réponse du script invalide::modifie « $modifie »"; exit 1; }
+          }
+
+          titre_commit() { echo "chore(${cluster}): ${nom_image} sur ${court}"; }
+          corps_commit() {
+            printf 'Image %s@%s\npubliée par %s@%s (%s).\n\nRun : %s\n' \
+              "$IMAGE" "$DIGEST" "$SOURCE_REPOSITORY" "${SOURCE_SHA:0:12}" "$SOURCE_REF" "$RUN_URL"
+          }
+
+          publier() {
+            {
+              echo "cluster=$cluster"
+              echo "mode=$mode"
+              echo "modifie=$modifie"
+              echo "url=$1"
+            } >> "$GITHUB_OUTPUT"
+            echo "### Image inscrite : $cluster ($mode)" >> "$GITHUB_STEP_SUMMARY"
+            echo "$1" >> "$GITHUB_STEP_SUMMARY"
+          }
+
+          inscrire
+          if [ "$modifie" = non ]; then
+            echo "L'overlay $OVERLAY pointe déjà sur $DIGEST : rien à inscrire."
+            publier ""
+            exit 0
+          fi
+
+          if [ "$mode" = direct ]; then
+            # Plusieurs applications peuvent pousser sur la même branche au même
+            # moment : en cas de refus, on repart de la tête distante et on
+            # rejoue le script, qui est idempotent, plutôt que de rebaser.
+            for tentative in 1 2 3; do
+              git commit -q -a -m "$(titre_commit)" -m "$(corps_commit)"
+              if git_auth push -q origin "HEAD:refs/heads/$INFRA_BRANCH"; then
+                publier "$SERVER_URL/$INFRA_REPOSITORY/commit/$(git rev-parse HEAD)"
+                exit 0
+              fi
+              echo "Push refusé (tentative $tentative), nouvel essai depuis la tête distante."
+              sleep $((tentative * 5))
+              git_auth fetch -q --depth 1 origin "$INFRA_BRANCH"
+              git reset -q --hard FETCH_HEAD
+              inscrire
+              if [ "$modifie" = non ]; then
+                publier ""
+                exit 0
+              fi
+            done
+            echo "::error title=Push impossible::trois refus de push sur $INFRA_REPOSITORY@$INFRA_BRANCH"
+            exit 1
+          fi
+
+          # mode=pr : une branche par empreinte. Si elle existe déjà, la PR a
+          # été ouverte par un run précédent : on ne la duplique pas.
+          branche="gitops/${cluster}/${nom_image}-${court}"
+          if git_auth ls-remote --exit-code --heads origin "$branche" >/dev/null; then
+            echo "La branche $branche existe déjà : PR ouverte par un run précédent."
+            publier "$SERVER_URL/$INFRA_REPOSITORY/pulls?q=head%3A${branche//\//%2F}"
+            exit 0
+          fi
+          git switch -q -c "$branche"
+          git commit -q -a -m "$(titre_commit)" -m "$(corps_commit)"
+          git_auth push -q origin "HEAD:refs/heads/$branche"
+
+          export TITRE CORPS BRANCHE
+          TITRE="$(titre_commit)"
+          CORPS="$(corps_commit)"$'\n\n'"À relire puis fusionner. L'application suit la procédure GitOps du dépôt."
+          BRANCHE="$branche"
+          python3 -c 'import json, os; print(json.dumps({"title": os.environ["TITRE"], "head": os.environ["BRANCHE"], "base": os.environ["INFRA_BRANCH"], "body": os.environ["CORPS"]}))' \
+            > "$RUNNER_TEMP/pr.json"
+          reponse="$(curl -fsS -X POST \
+            -H "Authorization: Bearer $INFRA_TOKEN" \
+            -H "Accept: application/vnd.github+json" \
+            -H "X-GitHub-Api-Version: 2022-11-28" \
+            "$API_URL/repos/$INFRA_REPOSITORY/pulls" \
+            --data @"$RUNNER_TEMP/pr.json")"
+          publier "$(python3 -c 'import json, sys; print(json.load(sys.stdin)["html_url"])' <<<"$reponse")"
+
+      # Carte Teams construite en Python à partir de l'environnement : aucune
+      # valeur n'est interpolée dans un JSON écrit à la main.
+      - name: Notifie Teams
+        if: ${{ always() && steps.inscrire.outcome != 'skipped' && (steps.inscrire.outputs.modifie == 'oui' || failure()) }}
+        env:
+          TEAMS_WEBHOOK: ${{ secrets.teams-webhook }}
+          STATUT: ${{ job.status }}
+          CLUSTER: ${{ steps.inscrire.outputs.cluster }}
+          MODE: ${{ steps.inscrire.outputs.mode }}
+          URL: ${{ steps.inscrire.outputs.url }}
+          IMAGE: ${{ inputs.image }}
+          DIGEST: ${{ inputs.digest }}
+          OVERLAY: ${{ inputs.overlay }}
+          SOURCE_REPOSITORY: ${{ github.repository }}
+          SOURCE_REF: ${{ github.ref_name }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          [ -n "$TEAMS_WEBHOOK" ] || exit 0
+          python3 - > "$RUNNER_TEMP/teams.json" <<'PY'
+          import json
+          import os
+
+          e = os.environ
+          echec = e["STATUT"] != "success"
+          if echec:
+              titre = f"Échec de l'inscription GitOps de {e['SOURCE_REPOSITORY']}"
+          elif e["MODE"] == "pr":
+              titre = f"PR de déploiement ouverte : {e['SOURCE_REPOSITORY']} vers {e['CLUSTER']}"
+          else:
+              titre = f"Déploiement inscrit : {e['SOURCE_REPOSITORY']} vers {e['CLUSTER']}"
+          faits = [
+              {"title": "Application", "value": f"{e['SOURCE_REPOSITORY']} ({e['SOURCE_REF']})"},
+              {"title": "Image", "value": e["IMAGE"]},
+              {"title": "Empreinte", "value": e["DIGEST"][:19]},
+              {"title": "Overlay", "value": e["OVERLAY"]},
+          ]
+          if e.get("CLUSTER"):
+              faits.append({"title": "Cluster", "value": e["CLUSTER"]})
+          actions = [{"type": "Action.OpenUrl", "title": "Run", "url": e["RUN_URL"]}]
+          if e.get("URL") and not echec:
+              libelle = "Pull request" if e["MODE"] == "pr" else "Commit"
+              actions.insert(0, {"type": "Action.OpenUrl", "title": libelle, "url": e["URL"]})
+          carte = {
+              "type": "message",
+              "attachments": [{
+                  "contentType": "application/vnd.microsoft.card.adaptive",
+                  "content": {
+                      "$schema": "http://adaptivecards.io/schemas/adaptive-card.json",
+                      "type": "AdaptiveCard",
+                      "version": "1.4",
+                      "body": [
+                          {"type": "TextBlock", "text": titre, "weight": "Bolder", "wrap": True,
+                           "color": "Attention" if echec else "Default"},
+                          {"type": "FactSet", "facts": faits},
+                      ],
+                      "actions": actions,
+                  },
+              }],
+          }
+          print(json.dumps(carte))
+          PY
+          # Une notification perdue ne doit pas faire échouer l'inscription.
+          curl -fsS -X POST -H 'Content-Type: application/json' \
+            --data @"$RUNNER_TEMP/teams.json" "$TEAMS_WEBHOOK" >/dev/null \
+            || echo "::warning title=Notification Teams::envoi refusé par le webhook"
