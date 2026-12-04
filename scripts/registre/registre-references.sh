@@ -19,6 +19,11 @@
 #
 # Une image sans tag explicite est signalee : Docker resout alors ":latest",
 # ce qui est pire qu'un mauvais tag puisque rien dans le manifeste ne le montre.
+#
+# Objets lus : Deployment, StatefulSet, DaemonSet, CronJob (conteneurs et
+# conteneurs d'init). Objets NON lus : les ReplicaSets d'historique (une image
+# retiree ne permet plus "kubectl rollout undo" vers elle), les Jobs et les Pods
+# crees sans controleur. Un tag qu'ils utilisent se protege avec --garder.
 set -uo pipefail
 
 CIBLE="${1:-}"
@@ -33,11 +38,25 @@ ctx=()
 [ -n "$CONTEXTE" ] && ctx=(--context "$CONTEXTE")
 
 gabarit='{range .items[*]}{.metadata.namespace}{"/"}{.kind}{"/"}{.metadata.name}{"\t"}{range .spec.template.spec.containers[*]}{.image}{" "}{end}{range .spec.template.spec.initContainers[*]}{.image}{" "}{end}{"\n"}{end}'
-gabarit_cron='{range .items[*]}{.metadata.namespace}{"/CronJob/"}{.metadata.name}{"\t"}{range .spec.jobTemplate.spec.template.spec.containers[*]}{.image}{" "}{end}{"\n"}{end}'
+gabarit_cron='{range .items[*]}{.metadata.namespace}{"/CronJob/"}{.metadata.name}{"\t"}{range .spec.jobTemplate.spec.template.spec.containers[*]}{.image}{" "}{end}{range .spec.jobTemplate.spec.template.spec.initContainers[*]}{.image}{" "}{end}{"\n"}{end}'
 
 brut=$(mktemp)
-kubectl "${ctx[@]}" get deploy,sts,ds -A -o jsonpath="$gabarit"      2>/dev/null >> "$brut" || true
-kubectl "${ctx[@]}" get cronjob      -A -o jsonpath="$gabarit_cron" 2>/dev/null >> "$brut" || true
+# Par defaut, une lecture en echec est toleree : usage manuel, sortie relue.
+# REGISTRE_STRICT=1 (pose par registre-retention.sh) la rend fatale : un
+# cluster qui ne repond pas ressemblerait sinon a un cluster qui ne deploie
+# rien, et ses tags partiraient a la purge.
+lire() {
+  if kubectl "${ctx[@]}" get "$1" -A -o jsonpath="$2" >> "$brut" 2> "$brut.err"; then
+    return 0
+  fi
+  if [ "${REGISTRE_STRICT:-0}" = 1 ]; then
+    echo "ARRET : lecture des ${1} en echec : $(head -c 300 "$brut.err")" >&2
+    rm -f "$brut" "$brut.err"; exit 1
+  fi
+}
+lire deploy,sts,ds "$gabarit"
+lire cronjob       "$gabarit_cron"
+rm -f "$brut.err"
 
 lignes=$(grep -F "$CIBLE" "$brut" || true)
 if [ -z "$lignes" ]; then
