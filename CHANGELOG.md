@@ -15,6 +15,8 @@ au 2026-09-14.
 
 ## [Non publié]
 
+## [v1.10.0] - 2026-12-04
+
 ### Ajouté
 
 - `gitops-image.yml` : nouveau workflow réutilisable qui inscrit l'empreinte
@@ -23,9 +25,8 @@ au 2026-09-14.
   (production) selon sa réponse, et notifie Teams. La CI d'une application
   ne détient ainsi aucun credentiel de cluster : c'est l'outil GitOps qui
   déploie. Effet pour les dépôts consommateurs : aucun tant qu'ils ne
-  l'appellent pas.
-- `docker-build.yml` : sortie `digest`, l'empreinte de l'image publiée. Ajout
-  sans effet sur les appelants existants.
+  l'appellent pas. Il consomme la sortie `digest` de `docker-build.yml`
+  publiée en v1.9.0.
 
 ## [v1.8.4] - 2026-10-22
 
