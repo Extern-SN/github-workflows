@@ -231,7 +231,10 @@ fi
 echo
 
 # 4. Decision et action : registre-purge.sh fait foi.
-args=("$CIBLE" --garder-fichier "$garder")
+# --connus-fichier : un tag publie entre cet inventaire et celui de la purge
+# (une release pendant le calcul) est garde au lieu d'etre retire.
+cut -f1 "$inv" > "$travail/connus"
+args=("$CIBLE" --garder-fichier "$garder" --connus-fichier "$travail/connus")
 [ -s "$retirer" ] && args+=(--retirer-pointeurs "$(paste -sd, "$retirer")")
 [ "$EXECUTE" -eq 1 ] && args+=(--execute)
 "$ICI/registre-purge.sh" "${args[@]}"

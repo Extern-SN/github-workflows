@@ -114,6 +114,9 @@ Le script calcule seulement. La décision et la suppression restent celles de
 nomme explicitement chaque pointeur à retirer : la règle 2 ci-dessous reste
 vraie pour une purge écrite à la main.
 
+Il lui passe aussi la liste des tags qu'il a vus (`--connus-fichier`) : une
+version publiée entre son calcul et la purge n'y figure pas, et elle est gardée.
+
 Seuls les tags que Docker Hub déclare actifs sont considérés : un tag inactif
 n'est ni gardé ni retiré.
 
