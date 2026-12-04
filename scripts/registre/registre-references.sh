@@ -49,10 +49,22 @@ echo "# references trouvees" >&2
 echo "$lignes" | sed 's/^/#   /' >&2
 echo "#" >&2
 
+# Trois formes de reference :
+#   depot:tag              -> tag
+#   depot@sha256:...       -> digest seul (ligne "sha256:...")
+#   depot:tag@sha256:...   -> le tag ET le digest
+# Une ligne "sha256:..." ne correspond a aucun nom de tag : registre-purge.sh
+# l'ignore, registre-retention.sh s'en sert pour garder les tags de ce digest.
 echo "$lignes" | tr '\t ' '\n\n' | grep -F "$CIBLE" | sort -u | while read -r image; do
-  if [[ "$image" == *:* ]]; then
-    echo "${image##*:}"
-  else
+  nom="$image"
+  if [[ "$image" == *@sha256:* ]]; then
+    echo "sha256:${image##*@sha256:}"
+    nom="${image%@sha256:*}"
+  fi
+  chemin="${nom##*/}"
+  if [[ "$chemin" == *:* ]]; then
+    echo "${chemin##*:}"
+  elif [[ "$image" != *@sha256:* ]]; then
     echo "# ATTENTION : ${image} sans tag explicite, Docker resout \":latest\"" >&2
     echo "latest"
   fi
