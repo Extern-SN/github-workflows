@@ -146,19 +146,13 @@ Le webhook reçoit un JSON simple, volontairement agnostique du provider:
 }
 ```
 
-**Output**
-
-| Nom | Description |
-|-----|-------------|
-| `digest` | Empreinte de l'image publiée (`sha256:...`), vide si `push` vaut `false`. À passer à [`gitops-image.yml`](#gitops-imageyml) |
-
 ---
 
 ## gitops-image.yml
 
-Inscrit l'empreinte d'une image que `docker-build.yml` vient de publier dans un
-dépôt d'infrastructure GitOps. L'outil GitOps (Fleet, Argo CD, Flux) déploie
-ensuite depuis le cluster : la CI de l'application ne détient aucun
+Inscrit l'empreinte d'une image que `docker-build.yml` vient de publier (sa
+sortie `digest`) dans un dépôt d'infrastructure GitOps. L'outil GitOps (Fleet,
+Argo CD, Flux) déploie ensuite depuis le cluster : la CI de l'application ne détient aucun
 credentiel de cluster, et Git sait quelle image tourne.
 
 ```yaml
