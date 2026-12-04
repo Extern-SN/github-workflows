@@ -13,6 +13,11 @@
 # n'est jamais affiche.
 set -uo pipefail
 
+# Les secrets (mot de passe, jetons) passent a curl par -K, son fichier de
+# configuration, jamais en argument : la ligne de commande d'un processus est
+# lisible par tout utilisateur de la machine (ps, /proc).
+curl_secret() { local entete="$1"; shift; curl -K <(printf 'header = "%s"\n' "$entete") "$@"; }
+
 CIBLE="${1:-}"
 if [ -z "$CIBLE" ] || [[ "$CIBLE" != */* ]]; then
   echo "usage : $(basename "$0") <namespace>/<depot>" >&2
@@ -27,7 +32,7 @@ jeton_hub() {
   couple=$(jq -r '.auths["https://index.docker.io/v1/"].auth // empty' "$cfg" | base64 -d 2>/dev/null || true)
   [ -n "$couple" ] || { echo "identifiants absents, lancez : docker login" >&2; return 1; }
   corps=$(printf '%s' "$couple" | jq -Rc 'split(":") | {username: .[0], password: (.[1:] | join(":"))}')
-  jwt=$(curl -sS -H 'Content-Type: application/json' -d "$corps" \
+  jwt=$(printf '%s' "$corps" | curl -sS -H 'Content-Type: application/json' -d @- \
           https://hub.docker.com/v2/users/login/ | jq -r '.token // empty')
   [ -n "$jwt" ] || { echo "connexion Docker Hub refusee" >&2; return 1; }
   printf 'Authorization: JWT %s' "$jwt"
@@ -36,7 +41,7 @@ jeton_hub() {
 AUTH=$(jeton_hub) || exit 1
 
 echo "===== ${NS}/${REPO} ====="
-curl -sS -H "$AUTH" "https://hub.docker.com/v2/repositories/${NS}/${REPO}/" \
+curl_secret "$AUTH" -sS "https://hub.docker.com/v2/repositories/${NS}/${REPO}/" \
   | jq -r 'if has("name") then
       "volume stocke       : \(((.storage_size // 0)/1073741824*100|round)/100) Go
 pulls               : \(.pull_count // "?")
@@ -49,7 +54,7 @@ echo
 url="https://hub.docker.com/v2/repositories/${NS}/${REPO}/tags?page_size=100"
 inv=$(mktemp)
 while [ -n "$url" ] && [ "$url" != "null" ]; do
-  page=$(curl -sS -H "$AUTH" "$url")
+  page=$(curl_secret "$AUTH" -sS "$url")
   echo "$page" | jq -e '.results' >/dev/null 2>&1 || {
     echo "reponse inattendue de l'API tags" >&2; rm -f "$inv"; exit 1; }
   echo "$page" | jq -c '.results[]' >> "$inv"

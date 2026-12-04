@@ -32,6 +32,11 @@
 # donc sur le cluster, jamais de memoire.
 set -uo pipefail
 
+# Les secrets (mot de passe, jetons) passent a curl par -K, son fichier de
+# configuration, jamais en argument : la ligne de commande d'un processus est
+# lisible par tout utilisateur de la machine (ps, /proc).
+curl_secret() { local entete="$1"; shift; curl -K <(printf 'header = "%s"\n' "$entete") "$@"; }
+
 CIBLE=""; GARDER=(); POINTEURS=(); EXECUTE=0; CONNUS=""
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -59,7 +64,7 @@ cfg="$HOME/.docker/config.json"
 couple=$(jq -r '.auths["https://index.docker.io/v1/"].auth // empty' "$cfg" 2>/dev/null | base64 -d 2>/dev/null || true)
 [ -n "$couple" ] || { echo "identifiants absents, lancez : docker login" >&2; exit 1; }
 corps=$(printf '%s' "$couple" | jq -Rc 'split(":") | {username: .[0], password: (.[1:] | join(":"))}')
-jwt=$(curl -sS -H 'Content-Type: application/json' -d "$corps" \
+jwt=$(printf '%s' "$corps" | curl -sS -H 'Content-Type: application/json' -d @- \
         https://hub.docker.com/v2/users/login/ | jq -r '.token // empty')
 [ -n "$jwt" ] || { echo "connexion Docker Hub refusee" >&2; exit 1; }
 AUTH="Authorization: JWT ${jwt}"
@@ -67,7 +72,7 @@ AUTH="Authorization: JWT ${jwt}"
 url="https://hub.docker.com/v2/repositories/${NS}/${REPO}/tags?page_size=100"
 inv=$(mktemp); vises=$(mktemp)
 while [ -n "$url" ] && [ "$url" != "null" ]; do
-  page=$(curl -sS -H "$AUTH" "$url")
+  page=$(curl_secret "$AUTH" -sS "$url")
   echo "$page" | jq -e '.results' >/dev/null 2>&1 || { echo "reponse inattendue de l'API tags" >&2; exit 1; }
   echo "$page" | jq -r '.results[] | select((.tag_status // .status // "active") == "active")
                         | "\(.name)\t\(.last_updated // "?" | .[0:10])\t\(((.full_size // 0)/1048576*10|round)/10)"' >> "$inv"
@@ -109,7 +114,7 @@ fi
 
 while read -r tag; do
   [ -z "$tag" ] && continue
-  code=$(curl -sS -o /dev/null -w '%{http_code}' -X DELETE -H "$AUTH" \
+  code=$(curl_secret "$AUTH" -sS -o /dev/null -w '%{http_code}' -X DELETE \
            "https://hub.docker.com/v2/repositories/${NS}/${REPO}/tags/${tag}/")
   echo "  ${tag} -> HTTP ${code}"
 done < "$vises"

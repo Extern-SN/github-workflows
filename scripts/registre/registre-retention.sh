@@ -47,6 +47,11 @@
 # images.
 set -uo pipefail
 
+# Les secrets (mot de passe, jetons) passent a curl par -K, son fichier de
+# configuration, jamais en argument : la ligne de commande d'un processus est
+# lisible par tout utilisateur de la machine (ps, /proc).
+curl_secret() { local entete="$1"; shift; curl -K <(printf 'header = "%s"\n' "$entete") "$@"; }
+
 ICI="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 CIBLE=""; CONTEXTES=(); EXECUTE=0
 N_VERSIONS=5; N_PRECEDENTES=1; SHA_JOURS=0
@@ -107,14 +112,14 @@ cfg="$HOME/.docker/config.json"
 couple=$(jq -r '.auths["https://index.docker.io/v1/"].auth // empty' "$cfg" 2>/dev/null | base64 -d 2>/dev/null || true)
 [ -n "$couple" ] || { echo "identifiants absents, lancez : docker login" >&2; exit 1; }
 corps=$(printf '%s' "$couple" | jq -Rc 'split(":") | {username: .[0], password: (.[1:] | join(":"))}')
-jwt=$(curl -sS -H 'Content-Type: application/json' -d "$corps" \
+jwt=$(printf '%s' "$corps" | curl -sS -H 'Content-Type: application/json' -d @- \
         https://hub.docker.com/v2/users/login/ | jq -r '.token // empty')
 [ -n "$jwt" ] || { echo "connexion Docker Hub refusee" >&2; exit 1; }
 
 inv="$travail/inventaire"
 url="https://hub.docker.com/v2/repositories/${NS}/${REPO}/tags?page_size=100"
 while [ -n "$url" ] && [ "$url" != "null" ]; do
-  page=$(curl -sS -H "Authorization: JWT ${jwt}" "$url")
+  page=$(curl_secret "Authorization: JWT ${jwt}" -sS "$url")
   echo "$page" | jq -e '.results' >/dev/null 2>&1 || { echo "reponse inattendue de l'API tags" >&2; exit 1; }
   echo "$page" | jq -r '.results[] | select((.tag_status // .status // "active") == "active")
     | [.name, (.digest // "-"),
@@ -127,13 +132,13 @@ done
 # Images anciennes : l'API ne rend pas leur digest. On le lit dans le registre,
 # faute de quoi un digest deploye ne serait pas reconnu sous son tag.
 if awk -F'\t' '$2 == "-"' "$inv" | grep -q .; then
-  jeton=$(curl -sS -u "$couple" \
+  jeton=$(curl_secret "Authorization: Basic $(printf '%s' "$couple" | base64 | tr -d '\n')" -sS \
     "https://auth.docker.io/token?service=registry.docker.io&scope=repository:${NS}/${REPO}:pull" | jq -r '.token // empty')
   [ -n "$jeton" ] || { echo "ARRET : jeton du registre refuse, digests inconnus" >&2; exit 1; }
   accept='application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.docker.distribution.manifest.v2+json, application/vnd.oci.image.manifest.v1+json'
   while IFS=$'\t' read -r nom dg date; do
     if [ "$dg" = "-" ]; then
-      dg=$(curl -sSI -H "Authorization: Bearer ${jeton}" -H "Accept: ${accept}" \
+      dg=$(curl_secret "Authorization: Bearer ${jeton}" -sSI -H "Accept: ${accept}" \
              "https://registry-1.docker.io/v2/${NS}/${REPO}/manifests/${nom}" \
            | tr -d '\r' | awk -F': ' 'tolower($1) == "docker-content-digest" {print $2}')
       [ -n "$dg" ] || { echo "ARRET : digest de ${nom} illisible" >&2; exit 1; }
