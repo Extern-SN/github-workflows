@@ -44,6 +44,10 @@ au 2026-09-14.
   manifeste sans tag. Chaque seuil se règle. Le script s'arrête si un cluster
   ne peut pas être lu entièrement, puis confie la suppression à
   `registre-purge.sh`, en simulation par défaut.
+- `scripts/registre/registre-purge.sh` : option `--connus-fichier`, la liste
+  des tags vus par l'appelant. Un tag absent de cette liste est gardé :
+  `registre-retention.sh` la passe, pour qu'une version publiée pendant son
+  calcul ne soit pas retirée.
 - `scripts/registre/registre-tag-digest.sh` : pose un tag sur une image
   existante en republiant son manifeste à l'identique, et vérifie que le tag
   rend le même digest. Sert à donner une version à une image déployée qui n'en

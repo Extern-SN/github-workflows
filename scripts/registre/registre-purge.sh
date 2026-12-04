@@ -8,6 +8,8 @@
 #   --garder-fichier <chemin>   idem, un tag par ligne (sortie de
 #                               registre-references.sh par exemple)
 #   --retirer-pointeurs <liste> pointeurs a retirer malgre la protection d'office
+#   --connus-fichier <chemin>   tags vus par l'appelant, un par ligne : tout tag
+#                               absent de ce fichier est garde (publie depuis)
 #   --execute                   agit reellement ; sans lui, simulation
 #
 # Deux regles, dans cet ordre
@@ -30,12 +32,13 @@
 # donc sur le cluster, jamais de memoire.
 set -uo pipefail
 
-CIBLE=""; GARDER=(); POINTEURS=(); EXECUTE=0
+CIBLE=""; GARDER=(); POINTEURS=(); EXECUTE=0; CONNUS=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --garder)            IFS=',' read -ra a <<< "${2:-}"; GARDER+=("${a[@]}"); shift 2 ;;
     --garder-fichier)    while read -r l; do [ -n "$l" ] && [[ "$l" != \#* ]] && GARDER+=("$l"); done < "${2:-}"; shift 2 ;;
     --retirer-pointeurs) IFS=',' read -ra a <<< "${2:-}"; POINTEURS+=("${a[@]}"); shift 2 ;;
+    --connus-fichier)    CONNUS="${2:-}"; shift 2 ;;
     --execute)           EXECUTE=1; shift ;;
     -*)                  echo "option inconnue : $1" >&2; exit 2 ;;
     *)                   CIBLE="$1"; shift ;;
@@ -47,6 +50,7 @@ if [ -z "$CIBLE" ] || [[ "$CIBLE" != */* ]] || [ ${#GARDER[@]} -eq 0 ]; then
   exit 2
 fi
 NS="${CIBLE%%/*}"; REPO="${CIBLE#*/}"
+[ -z "$CONNUS" ] || [ -r "$CONNUS" ] || { echo "fichier illisible : ${CONNUS}" >&2; exit 2; }
 
 est_version() { [[ "$1" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; }
 dans() { local q="$1"; shift; [ $# -gt 0 ] && printf '%s\n' "$@" | grep -qx -- "$q"; }
@@ -76,7 +80,11 @@ echo "Tags actifs   : $(wc -l < "$inv")"
 echo
 printf '%-46s %-12s %9s   %s\n' "TAG" "MAJ" "TAILLE" "DECISION"
 while IFS=$'\t' read -r tag maj taille; do
-  if dans "$tag" "${GARDER[@]}"; then
+  if [ -n "$CONNUS" ] && ! grep -qxF -- "$tag" "$CONNUS"; then
+    # Publie apres le calcul de l'appelant (une release pendant la retention) :
+    # la liste de conservation ne pouvait pas le connaitre.
+    d="GARDE (publie depuis le calcul)"
+  elif dans "$tag" "${GARDER[@]}"; then
     d="GARDE (declare)"
   elif ! est_version "$tag"; then
     if dans "$tag" "${POINTEURS[@]+"${POINTEURS[@]}"}"; then
