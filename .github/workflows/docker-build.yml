@@ -163,14 +163,20 @@ jobs:
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@594f3bf4285d9ea8dc53c9a0c9c4092420091003  # v4.4.0
 
+      # Pas de "latest" : la politique de rétention (scripts/registre) le retire
+      # à chaque passage, et un workload sur ":latest" change d'image sans
+      # que rien ne le montre. On déploie une version ou un digest.
+      # "latest=false" est nécessaire : sans lui, metadata-action ajoute
+      # "latest" de lui-même à chaque tag semver (flavor latest=auto).
       - name: Compute tags
         id: meta
         uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302  # v6.2.0
         with:
           images: ${{ inputs.registry }}/${{ inputs.image-name }}
+          flavor: |
+            latest=false
           tags: |
             type=semver,pattern={{version}}
-            type=raw,value=latest,enable=${{ startsWith(github.ref, 'refs/tags/') }}
             type=ref,event=branch
             type=sha,prefix=,format=short,enable=${{ inputs.with-sha-tag }}
 
@@ -272,6 +278,14 @@ jobs:
           # de build, que l'etape de publication embarquait dans l'image (1,6 Go
           # constates le 2026-10-21). runner.temp est vide a chaque job.
           cache-dir: ${{ runner.temp }}/trivy
+          # Pas de cache du binaire Trivy : actions/cache l'enregistre par un
+          # chemin relatif a l'espace de travail (~/.local/bin vu depuis _work).
+          # Restaure sur un runner dont le dossier _work est a une autre
+          # profondeur, il atterrit ailleurs et "trivy: command not found"
+          # (constate le 2026-12-07 entre ovh-ppr et le runner de builds). Le
+          # binaire est retelecharge (environ 44 Mo), la base garde le cache
+          # de l'etape "Cache Trivy DB".
+          cache: 'false'
           # Ce job ne veut que le scan CVE (with-trivy) : sans ce réglage, Trivy scanne
           # aussi secrets et mauvaises configurations par défaut, plus lent et hors
           # périmètre de cette étape (amendement 2026-08-06).
@@ -300,7 +314,7 @@ jobs:
           cache-from: type=gha
 
       # Le digest est la seule référence immuable de ce qui vient d'être publié :
-      # un tag (latest, dev, X.Y.Z) peut être réécrit par le run suivant. Le
+      # un tag (dev, nom de branche) peut être réécrit par le run suivant. Le
       # résumé le donne sous la forme à recopier dans un déploiement.
       - name: Résumé de publication
         if: inputs.push && steps.push.outputs.digest != ''

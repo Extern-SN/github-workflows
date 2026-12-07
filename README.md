@@ -673,6 +673,14 @@ gh variable set CI_RUNNER_LABELS --org Extern-SN --visibility all --body '["self
 gh variable get CI_RUNNER_LABELS --org Extern-SN
 ```
 
+> **Offre GitHub Free : les variables d'organisation n'atteignent pas les
+> dépôts privés.** L'API les liste comme visibles, mais `vars` les rend vides à
+> l'exécution (sonde du 2026-12-07 : variables d'organisation vides, variable
+> de dépôt lue). Tant que l'organisation reste sur Free, un dépôt privé suit le
+> repli écrit en dur, et la bascule se fait **par variable de dépôt** (règle 2
+> ci-dessous), dépôt par dépôt. Le test du 2026-09-29 ne l'avait pas montré : le
+> repli valait déjà la valeur de la variable d'organisation.
+
 | Nom | Type | Défaut | Description |
 |-----|------|--------|-------------|
 | `runner` | string | `vars.CI_RUNNER_LABELS`, sinon `'["self-hosted","Linux","X64","ovh-ppr"]'` | Labels du runner, au format JSON |
@@ -769,6 +777,12 @@ Seul `docker-build.yml` la lit, dans cet ordre :
 
 Tant que `CI_BUILD_RUNNER_LABELS` n'existe pas, rien ne change. Elle se
 surcharge par dépôt comme `CI_RUNNER_LABELS`, et prend le même format JSON.
+Sur l'offre Free, seule la variable de dépôt agit sur un dépôt privé (voir
+l'avertissement plus haut) :
+
+```bash
+gh variable set CI_BUILD_RUNNER_LABELS -R Extern-SN/<depot> --body '["self-hosted","Linux","X64","build"]'
+```
 
 Les deux variables se combinent, par exemple les jobs légers sur GitHub-hosted
 (`CI_RUNNER_LABELS='"ubuntu-22.04"'`) et les builds sur un runner self-hosted
