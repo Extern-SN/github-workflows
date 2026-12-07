@@ -15,6 +15,8 @@ au 2026-09-14.
 
 ## [Non publié]
 
+## [v1.10.0] - 2026-12-07
+
 ### Modifié
 
 - `docker-build.yml` : **le tag `latest` n'est plus publié**, ni par la ligne
