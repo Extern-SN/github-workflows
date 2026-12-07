@@ -15,6 +15,44 @@ au 2026-09-14.
 
 ## [Non publié]
 
+## [v1.10.0] - 2026-12-07
+
+### Modifié
+
+- `docker-build.yml` : **le tag `latest` n'est plus publié**, ni par la ligne
+  explicite ni par l'ajout automatique de `metadata-action` (`flavor:
+  latest=false`). La politique de rétention le retirait à chaque passage. Un
+  workload sur `:latest` doit passer sur une version ou un digest : son tag
+  `latest` ne sera plus mis à jour.
+
+### Corrigé
+
+- `docker-build.yml` : le binaire Trivy n'est plus mis en cache par
+  `trivy-action` (`cache: false`). Restauré sur un runner dont le dossier de
+  travail est à une autre profondeur, il atterrissait hors du `PATH` et le scan
+  échouait (`trivy: command not found`). La base de vulnérabilités reste en
+  cache.
+- `scripts/registre/registre-references.sh` : les conteneurs d'init des
+  CronJob sont lus. Mode strict (`REGISTRE_STRICT=1`) qui échoue quand une
+  lecture `kubectl get` échoue, au lieu de rendre une liste vide.
+- `scripts/registre/registre-retention.sh` : lit les clusters en mode strict.
+  Un cluster qui tombait entre le contrôle des droits et la lecture passait
+  pour un cluster sans déploiement, et ses tags partaient. Un digest déployé
+  ou déclaré qu'aucun tag ne désigne plus est signalé SANS TAG, avec ses
+  workloads. Un digest de manifeste d'architecture (contenu dans un index) est
+  reconnu sous les tags de son index, et protège donc la version qui le porte.
+
+### Documentation
+
+- README, section "Choix du runner" : avec l'offre GitHub Free, les variables
+  d'organisation (`CI_RUNNER_LABELS`, `CI_BUILD_RUNNER_LABELS`) ne sont pas
+  transmises aux dépôts privés. Le parc privé suivait le repli écrit en dur,
+  ce que masquait l'égalité des deux valeurs. La bascule passe par une
+  variable de dépôt.
+- `scripts/registre/README.md` : objets du cluster non lus (ReplicaSets
+  d'historique, Jobs, Pods sans contrôleur), cas SANS TAG, phrase sur le cas
+  SANS VERSION corrigée.
+
 ## [v1.9.0] - 2026-12-02
 
 ### Ajouté
