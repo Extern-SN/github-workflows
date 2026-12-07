@@ -25,6 +25,11 @@ au 2026-09-14.
 
 ### Corrigé
 
+- `docker-build.yml` : le binaire Trivy n'est plus mis en cache par
+  `trivy-action` (`cache: false`). Restauré sur un runner dont le dossier de
+  travail est à une autre profondeur, il atterrissait hors du `PATH` et le scan
+  échouait (`trivy: command not found`). La base de vulnérabilités reste en
+  cache.
 - `scripts/registre/registre-references.sh` : les conteneurs d'init des
   CronJob sont lus. Mode strict (`REGISTRE_STRICT=1`) qui échoue quand une
   lecture `kubectl get` échoue, au lieu de rendre une liste vide.
