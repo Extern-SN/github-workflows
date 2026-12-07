@@ -278,6 +278,14 @@ jobs:
           # de build, que l'etape de publication embarquait dans l'image (1,6 Go
           # constates le 2026-10-21). runner.temp est vide a chaque job.
           cache-dir: ${{ runner.temp }}/trivy
+          # Pas de cache du binaire Trivy : actions/cache l'enregistre par un
+          # chemin relatif a l'espace de travail (~/.local/bin vu depuis _work).
+          # Restaure sur un runner dont le dossier _work est a une autre
+          # profondeur, il atterrit ailleurs et "trivy: command not found"
+          # (constate le 2026-12-07 entre ovh-ppr et le runner de builds). Le
+          # binaire est retelecharge (environ 44 Mo), la base garde le cache
+          # de l'etape "Cache Trivy DB".
+          cache: 'false'
           # Ce job ne veut que le scan CVE (with-trivy) : sans ce réglage, Trivy scanne
           # aussi secrets et mauvaises configurations par défaut, plus lent et hors
           # périmètre de cette étape (amendement 2026-08-06).
