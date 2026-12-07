@@ -25,11 +25,6 @@ au 2026-09-14.
 
 ### Corrigé
 
-- `docker-build.yml` : **`CI_BUILD_RUNNER_LABELS` n'était pas lue.** Placée
-  dans le défaut de l'entrée `runner`, l'expression `vars` restait vide et le
-  build partait sur le repli, identique à `CI_RUNNER_LABELS`, ce qui masquait
-  le défaut. Le runner est désormais choisi dans le job, par une matrice à un
-  élément. Le nom du check (`Build Docker Image`) ne change pas.
 - `scripts/registre/registre-references.sh` : les conteneurs d'init des
   CronJob sont lus. Mode strict (`REGISTRE_STRICT=1`) qui échoue quand une
   lecture `kubectl get` échoue, au lieu de rendre une liste vide.
