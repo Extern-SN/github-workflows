@@ -7,7 +7,7 @@ on:
         description: >
           Labels du runner au format JSON, par exemple ["self-hosted","linux"],
           ou une chaîne JSON pour un runner unique : "ubuntu-22.04".
-          Ne pas la passer : le défaut lit la variable d'organisation
+          Ne pas la passer : le job lit la variable d'organisation
           CI_BUILD_RUNNER_LABELS, qui désigne les runners des builds d'image,
           puis CI_RUNNER_LABELS, runner de tous les autres jobs (README,
           section "Choix du runner"), et se rabat sur le runner self-hosted du
@@ -15,7 +15,7 @@ on:
           variables.
         type: string
         required: false
-        default: ${{ vars.CI_BUILD_RUNNER_LABELS || vars.CI_RUNNER_LABELS || '["self-hosted","Linux","X64","ovh-ppr"]' }}
+        default: ''
       registry:
         description: 'Container registry (docker.io, ghcr.io, ...)'
         type: string
@@ -88,8 +88,17 @@ on:
 
 jobs:
   docker:
-    name: Build Docker Image
-    runs-on: ${{ fromJSON(inputs.runner) }}
+    # Le choix du runner se fait ici et non dans le défaut de l'entrée : dans
+    # ce défaut, vars.CI_BUILD_RUNNER_LABELS restait vide (vérifié le
+    # 2026-12-07, le build partait sur le repli). fromJSON(vars...) étant
+    # refusé dans runs-on, la valeur passe par une matrice à un élément.
+    # "matrix.runner &&" garde le nom du check inchangé (sans référence à
+    # matrix, GitHub y ajoute la valeur de la matrice).
+    name: ${{ matrix.runner && 'Build Docker Image' }}
+    strategy:
+      matrix:
+        runner: ["${{ inputs.runner || vars.CI_BUILD_RUNNER_LABELS || vars.CI_RUNNER_LABELS || '[\"self-hosted\",\"Linux\",\"X64\",\"ovh-ppr\"]' }}"]
+    runs-on: ${{ fromJSON(matrix.runner) }}
     timeout-minutes: 30
     outputs:
       digest: ${{ steps.push.outputs.digest }}
