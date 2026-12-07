@@ -153,7 +153,7 @@ Le webhook reçoit un JSON simple, volontairement agnostique du provider:
 Inscrit l'empreinte d'une image que `docker-build.yml` vient de publier (sa
 sortie `digest`) dans un dépôt d'infrastructure GitOps. L'outil GitOps (Fleet,
 Argo CD, Flux) déploie ensuite depuis le cluster : la CI de l'application ne détient aucun
-credentiel de cluster, et Git sait quelle image tourne.
+identifiant de cluster, et Git sait quelle image tourne.
 
 ```yaml
 jobs:
