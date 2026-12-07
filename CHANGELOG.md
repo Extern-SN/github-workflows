@@ -15,6 +15,8 @@ au 2026-09-14.
 
 ## [Non publié]
 
+## [v1.12.0] - 2026-12-07
+
 ### Ajouté
 
 - `gitops-image.yml` : écriture dans le dépôt d'infrastructure par une
