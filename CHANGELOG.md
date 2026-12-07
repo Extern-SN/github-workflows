@@ -37,6 +37,11 @@ au 2026-09-14.
 
 ### Documentation
 
+- README, section "Choix du runner" : avec l'offre GitHub Free, les variables
+  d'organisation (`CI_RUNNER_LABELS`, `CI_BUILD_RUNNER_LABELS`) ne sont pas
+  transmises aux dépôts privés. Le parc privé suivait le repli écrit en dur,
+  ce que masquait l'égalité des deux valeurs. La bascule passe par une
+  variable de dépôt.
 - `scripts/registre/README.md` : objets du cluster non lus (ReplicaSets
   d'historique, Jobs, Pods sans contrôleur), cas SANS TAG, phrase sur le cas
   SANS VERSION corrigée.
