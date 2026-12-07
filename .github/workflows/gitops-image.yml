@@ -55,10 +55,21 @@ on:
         description: 'Version de kubectl, utilisée par le script pour vérifier le rendu de l''overlay'
         type: string
         default: 'v1.31.13'
+      app-client-id:
+        description: >
+          Client ID de la GitHub App qui écrit dans le dépôt d'infrastructure
+          (pas un secret). Ne pas le passer : le défaut lit la variable
+          d'organisation GITOPS_APP_CLIENT_ID.
+        type: string
+        required: false
+        default: ${{ vars.GITOPS_APP_CLIENT_ID || '' }}
     secrets:
+      app-private-key:
+        description: 'Clé privée de la GitHub App. Avec app-client-id, méthode recommandée : jeton d''une heure limité au dépôt d''infrastructure'
+        required: false
       infra-token:
-        description: 'Jeton limité au dépôt d''infrastructure : contents et pull-requests en écriture'
-        required: true
+        description: 'Déprécié, remplacé par la GitHub App. Jeton fixe limité au dépôt d''infrastructure (contents et pull-requests en écriture)'
+        required: false
       teams-webhook:
         description: 'URL d''un webhook Workflows Microsoft Teams. Absent : pas de notification'
         required: false
@@ -83,8 +94,9 @@ jobs:
     name: Inscrire l'image dans le dépôt GitOps
     runs-on: ${{ fromJSON(inputs.runner) }}
     timeout-minutes: 10
-    # Le jeton du dépôt appelant ne sert à rien ici : seul infra-token écrit,
-    # et seulement dans le dépôt d'infrastructure.
+    # Le jeton du dépôt appelant ne sert à rien ici : seul le jeton de la
+    # GitHub App (ou infra-token, déprécié) écrit, et seulement dans le dépôt
+    # d'infrastructure.
     permissions: {}
     outputs:
       mode: ${{ steps.inscrire.outputs.mode }}
@@ -126,6 +138,47 @@ jobs:
             [[ "$chemin" != /* && "$chemin" != *..* ]] || erreur "chemin « $chemin » hors du dépôt d'infrastructure"
           done
 
+      # Les secrets ne sont pas lisibles dans un if : on choisit la méthode ici.
+      # GitHub App d'abord, infra-token seulement à défaut.
+      - name: Choisit l'identité d'écriture
+        id: identite
+        env:
+          APP_CLIENT_ID: ${{ inputs.app-client-id }}
+          APP_PRIVATE_KEY: ${{ secrets.app-private-key }}
+          INFRA_TOKEN: ${{ secrets.infra-token }}
+          INFRA_REPOSITORY: ${{ inputs.infra-repository }}
+        run: |
+          # infra-repository est déjà validé (organisation/depot).
+          echo "owner=${INFRA_REPOSITORY%%/*}" >> "$GITHUB_OUTPUT"
+          echo "depot=${INFRA_REPOSITORY#*/}" >> "$GITHUB_OUTPUT"
+          if [ -n "$APP_CLIENT_ID" ] && [ -n "$APP_PRIVATE_KEY" ]; then
+            [[ "$APP_CLIENT_ID" =~ ^[A-Za-z0-9.]+$ ]] || { echo "::error title=Entrée invalide::app-client-id contient des caractères non admis"; exit 1; }
+            echo "methode=app" >> "$GITHUB_OUTPUT"
+          elif [ -n "$APP_PRIVATE_KEY" ]; then
+            echo "::error title=GitHub App incomplète::app-private-key reçu sans app-client-id. Définir la variable d'organisation GITOPS_APP_CLIENT_ID, ou passer app-client-id."
+            exit 1
+          elif [ -n "$INFRA_TOKEN" ]; then
+            echo "::warning title=infra-token déprécié::Passer à la GitHub App (app-private-key et variable GITOPS_APP_CLIENT_ID). README, section gitops-image.yml."
+            echo "methode=jeton" >> "$GITHUB_OUTPUT"
+          else
+            echo "::error title=Aucune identité d'écriture::Passer le secret app-private-key (GitHub App, recommandé) ou infra-token (déprécié)."
+            exit 1
+          fi
+
+      # Jeton d'installation valable une heure, restreint au seul dépôt
+      # d'infrastructure et aux deux permissions utiles, révoqué en fin de job.
+      - name: Jeton de la GitHub App
+        id: app
+        if: steps.identite.outputs.methode == 'app'
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: ${{ inputs.app-client-id }}
+          private-key: ${{ secrets.app-private-key }}
+          owner: ${{ steps.identite.outputs.owner }}
+          repositories: ${{ steps.identite.outputs.depot }}
+          permission-contents: write
+          permission-pull-requests: write
+
       - name: Setup Python
         uses: actions/setup-python@v7
         with:
@@ -153,7 +206,7 @@ jobs:
         with:
           repository: ${{ inputs.infra-repository }}
           ref: ${{ inputs.infra-branch }}
-          token: ${{ secrets.infra-token }}
+          token: ${{ steps.app.outputs.token || secrets.infra-token }}
           path: infra
           persist-credentials: false
 
@@ -161,7 +214,8 @@ jobs:
         id: inscrire
         working-directory: infra
         env:
-          INFRA_TOKEN: ${{ secrets.infra-token }}
+          INFRA_TOKEN: ${{ steps.app.outputs.token || secrets.infra-token }}
+          APP_SLUG: ${{ steps.app.outputs.app-slug }}
           INFRA_REPOSITORY: ${{ inputs.infra-repository }}
           INFRA_BRANCH: ${{ inputs.infra-branch }}
           OVERLAY: ${{ inputs.overlay }}
@@ -183,8 +237,20 @@ jobs:
           echo "::add-mask::${auth#AUTHORIZATION: basic }"
           git_auth() { git -c http.extraheader="$auth" "$@"; }
 
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          # Commits signés du nom de la GitHub App quand elle écrit, pour que
+          # l'historique du dépôt d'infrastructure dise qui a poussé.
+          bot_nom="github-actions[bot]"
+          bot_id=41898282
+          if [ -n "$APP_SLUG" ]; then
+            id="$(curl -fsS -H "Authorization: Bearer $INFRA_TOKEN" \
+              -H "Accept: application/vnd.github+json" \
+              "$API_URL/users/${APP_SLUG}%5Bbot%5D" \
+              | python3 -c 'import json, sys; print(json.load(sys.stdin)["id"])')" \
+              && { bot_nom="${APP_SLUG}[bot]"; bot_id="$id"; } \
+              || echo "::warning title=Identité du bot::compte ${APP_SLUG}[bot] introuvable, commit signé github-actions[bot]"
+          fi
+          git config user.name "$bot_nom"
+          git config user.email "${bot_id}+${bot_nom}@users.noreply.github.com"
 
           court="${DIGEST#sha256:}"
           court="${court:0:12}"
