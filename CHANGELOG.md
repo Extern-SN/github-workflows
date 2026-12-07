@@ -23,7 +23,7 @@ au 2026-09-14.
   d'une image publiée dans un dépôt d'infrastructure GitOps. Il appelle le
   script de ce dépôt, puis pousse un commit (préproduction) ou ouvre une PR
   (production) selon sa réponse, et notifie Teams. La CI d'une application
-  ne détient ainsi aucun credentiel de cluster : c'est l'outil GitOps qui
+  ne détient ainsi aucun identifiant de cluster : c'est l'outil GitOps qui
   déploie. Effet pour les dépôts consommateurs : aucun tant qu'ils ne
   l'appellent pas. Il consomme la sortie `digest` de `docker-build.yml`
   publiée en v1.9.0.

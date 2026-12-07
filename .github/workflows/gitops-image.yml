@@ -146,7 +146,7 @@ jobs:
         with:
           version: ${{ inputs.kubectl-version }}
 
-      # Sans credentiel persistant : le jeton n'est passé qu'aux commandes git
+      # Sans identifiant persistant : le jeton n'est passé qu'aux commandes git
       # qui en ont besoin, par en-tête, et masqué dans les journaux.
       - name: Checkout du dépôt d'infrastructure
         uses: actions/checkout@v7
