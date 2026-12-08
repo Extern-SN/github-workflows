@@ -13,6 +13,7 @@ Workflows GitHub Actions réutilisables pour tous les services Extern SN.
 |---------|-------------|
 | `docker-build.yml` | Build Docker + Trivy + push avec attestations |
 | `gitops-image.yml` | Inscription de l'empreinte d'une image publiée dans un dépôt d'infrastructure GitOps |
+| `promote-image.yml` | Promotion en production de l'image validée en préproduction, sans reconstruction |
 | `php-tests.yml` | Tests PHPUnit (sans base de données) |
 | `php-tests-db.yml` | Tests PHPUnit avec service de base de données |
 | `js-tests.yml` | Tests JavaScript/TypeScript avec couverture |
@@ -263,6 +264,143 @@ nul fait échouer le job.
 d'infrastructure, l'App (ou `infra-token`) peut techniquement pousser n'importe quel
 contenu sur `infra-branch`, pas seulement une empreinte. Le limiter à ce seul
 dépôt, et garder une revue (mode `pr`) pour la production.
+
+---
+
+## promote-image.yml
+
+Promeut en production l'image **déjà validée en préproduction**, sans la
+reconstruire. Au tag `vX.Y.Z`, le workflow lit l'empreinte que la
+préproduction fait tourner, y pose le tag d'image `X.Y.Z` et la rend en sortie,
+pour que `gitops-image.yml` l'inscrive dans l'overlay de production.
+Reconstruire au tag donnerait une autre image que celle recettée (couches de
+base et dépendances résolues à une autre date) : ce qui part en production
+n'aurait jamais tourné nulle part.
+
+Étapes, toutes bloquantes :
+
+1. **Empreinte validée** : champ `digest` de l'entrée `images:` nommée `image`
+   dans `kustomization.yaml` (ou `.yml`) de `source-overlay`, lu par l'API avec
+   la GitHub App de `gitops-image.yml` (jeton en lecture). Jamais le tag `dev`
+   du registre, qu'un push ultérieur déplace. Image absente, déclarée deux
+   fois ou sans empreinte : échec.
+2. **Commit construit** : étiquette `org.opencontainers.image.revision` de
+   cette empreinte (plateforme `linux/amd64`), que pose `docker-build.yml`.
+   Absente : échec.
+3. **Garde-fou** : `git diff --quiet <commit construit> <tag> -- .
+   ':(exclude)CHANGELOG.md' ':(exclude).github/'`. Toute autre différence
+   refuse la promotion, avec le `git diff --stat` dans le journal et le résumé
+   du job : la préproduction ne porte pas ce qui est tagué. Rien n'est
+   reconstruit en silence. Le diff compare des arbres : il fonctionne même
+   quand la release vers `main` passe par une fusion squash.
+4. **Scan Trivy** de l'empreinte, mêmes règles que `docker-build.yml`
+   (CRITICAL et HIGH corrigibles bloquants, `trivy-ignore-file` s'il existe).
+5. **Tag** : `docker buildx imagetools create -t <image>:X.Y.Z <image>@<empreinte>`,
+   puis contrôle que le tag désigne exactement la même empreinte d'index. Un
+   run relancé qui trouve le tag déjà posé sur cette empreinte ne le repose
+   pas. Posé sur une autre empreinte : échec, rien n'est modifié.
+
+`release-tag.yml` pousse le tag avec le jeton par défaut, qui ne déclenche pas
+`on: push: tags`, puis lance le workflow de build du dépôt par
+`workflow_dispatch` sur la référence du tag. Le workflow de l'application
+sépare donc les deux cas par `github.ref_type` : build et préproduction sur
+`dev`, promotion puis production sur tag.
+
+```yaml
+# .github/workflows/docker-build.yml du dépôt applicatif
+on:
+  push:
+    branches: [dev]
+  workflow_dispatch:   # lancé par release-tag.yml sur le tag vX.Y.Z
+
+jobs:
+  docker:
+    if: github.ref_type == 'branch'   # plus de build sur tag
+    uses: Extern-SN/github-workflows/.github/workflows/docker-build.yml@v1
+    with:
+      registry: docker.io
+      image-name: mon-org/mon-app
+    secrets:
+      registry-username: ${{ secrets.DOCKERHUB_USERNAME }}
+      registry-token: ${{ secrets.DOCKERHUB_TOKEN }}
+
+  gitops-preprod:
+    needs: docker
+    if: github.ref == 'refs/heads/dev'
+    uses: Extern-SN/github-workflows/.github/workflows/gitops-image.yml@v1
+    with:
+      infra-repository: mon-org/infra
+      overlay: clusters/preprod/mon-app/app
+      image: mon-org/mon-app
+      digest: ${{ needs.docker.outputs.digest }}
+    secrets:
+      app-private-key: ${{ secrets.GITOPS_APP_PRIVATE_KEY }}
+
+  promote:
+    if: github.ref_type == 'tag'
+    uses: Extern-SN/github-workflows/.github/workflows/promote-image.yml@v1
+    with:
+      registry: docker.io
+      image-name: mon-org/mon-app
+      infra-repository: mon-org/infra
+      source-overlay: clusters/preprod/mon-app/app
+      image: mon-org/mon-app
+    secrets:
+      app-private-key: ${{ secrets.GITOPS_APP_PRIVATE_KEY }}
+      registry-username: ${{ secrets.DOCKERHUB_USERNAME }}
+      registry-token: ${{ secrets.DOCKERHUB_TOKEN }}
+
+  gitops-prod:
+    needs: promote
+    uses: Extern-SN/github-workflows/.github/workflows/gitops-image.yml@v1
+    with:
+      infra-repository: mon-org/infra
+      overlay: clusters/prod/mon-app/app
+      image: mon-org/mon-app
+      digest: ${{ needs.promote.outputs.digest }}
+    secrets:
+      app-private-key: ${{ secrets.GITOPS_APP_PRIVATE_KEY }}
+      teams-webhook: ${{ secrets.GITOPS_TEAMS_WEBHOOK }}
+```
+
+**Inputs**
+
+| Nom | Type | Défaut | Description |
+|-----|------|--------|-------------|
+| `runner` | string | variable d'org `CI_RUNNER_LABELS` | [Runner d'exécution](#choix-du-runner-entrée-runner). Ne pas passer (sauf dépôt public). Le runner doit disposer de `docker` (buildx) |
+| `registry` | string | requis | Registre de l'image, comme pour `docker-build.yml` |
+| `image-name` | string | requis | Nom de l'image sans le registre, comme pour `docker-build.yml` |
+| `infra-repository` | string | requis | Dépôt d'infrastructure, `organisation/depot` |
+| `infra-branch` | string | `main` | Branche suivie par l'outil GitOps |
+| `source-overlay` | string | requis | Overlay Kustomize de préproduction, relatif à la racine du dépôt d'infrastructure |
+| `image` | string | requis | Nom de l'image tel que déclaré dans la section `images:` de l'overlay |
+| `garde-fou-exclusions` | string | `CHANGELOG.md` et `.github/`, un par ligne | Pathspecs git dont une différence n'empêche pas la promotion. Le défaut couvre ce que `release-tag.yml` modifie avant de taguer |
+| `trivy-ignore-file` | string | `.trivyignore` | Fichier d'exceptions Trivy, passé à Trivy seulement s'il existe |
+| `app-client-id` | string | variable `GITOPS_APP_CLIENT_ID` (dépôt ou organisation) | Client ID de la GitHub App de `gitops-image.yml`. Ne pas passer |
+
+**Secrets**
+
+| Nom | Requis | Description |
+|-----|--------|-------------|
+| `app-private-key` | oui | Clé privée de la GitHub App. Le jeton généré lit seulement le dépôt d'infrastructure (`contents: read`) |
+| `registry-username` | oui | Identifiant du registre |
+| `registry-token` | oui | Token du registre, avec droit d'écriture (pose du tag) |
+
+**Outputs** : `digest` (empreinte promue, à passer à `gitops-image.yml`) et
+`tag` (`X.Y.Z`, sans le `v`).
+
+**Limites**
+
+- L'image promue garde l'étiquette `org.opencontainers.image.version` de son
+  build, `dev` : ses étiquettes font partie de l'image, et les changer en
+  changerait l'empreinte. La version se lit dans le tag du registre et dans
+  l'historique du dépôt d'infrastructure.
+- L'image doit être un index (ce que publie `docker-build.yml`, attestations
+  comprises). Sur un manifeste simple, `imagetools create` créerait un nouvel
+  index d'une autre empreinte : le contrôle final refuse alors la promotion.
+- Le commit construit doit être présent dans le dépôt (historique complet
+  récupéré au checkout) : une branche de dev supprimée ou réécrite fait
+  échouer le garde-fou.
 
 ---
 

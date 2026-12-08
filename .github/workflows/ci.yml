@@ -14,6 +14,7 @@ name: CI
 #   scripts   : shellcheck sur les scripts d'entretien, qu'actionlint ne voit
 #               pas (il n'analyse que les blocs "run" des workflows)
 #   contrat   : le README documente la chaîne telle qu'elle est écrite
+#   tests     : la logique des workflows qui a des tests (scripts/ci/test-*.sh)
 
 # Appel en "./" et non en "$/" : la syntaxe "$/" est celle que recommande
 # zizmor et que documente GitHub, mais actionlint 1.7.7, l'autre moitié de notre
@@ -90,3 +91,26 @@ jobs:
 
       - name: Vérifie le contrat de documentation
         run: python scripts/ci/verifie-contrat.py
+
+  # Rejoue les blocs "run" de promote-image.yml (lecture de l'empreinte,
+  # garde-fou) sur des dépôts git construits pour l'occasion.
+  tests:
+    name: Tests des workflows
+    runs-on: ubuntu-22.04
+    timeout-minutes: 5
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false  # aucun push : le jeton n'a rien à faire dans le checkout
+
+      - name: Setup Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+
+      - name: Installe PyYAML
+        run: pip install --require-hashes --no-deps -r scripts/ci/requirements.txt
+
+      - name: promote-image.yml
+        run: bash scripts/ci/test-promote-image.sh
