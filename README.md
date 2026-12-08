@@ -177,9 +177,31 @@ jobs:
       image: mon-org/mon-app
       digest: ${{ needs.docker.outputs.digest }}
     secrets:
-      infra-token: ${{ secrets.GITOPS_INFRA_TOKEN }}
+      app-private-key: ${{ secrets.GITOPS_APP_PRIVATE_KEY }}
       teams-webhook: ${{ secrets.GITOPS_TEAMS_WEBHOOK }}
 ```
+
+**Identité d'écriture : une GitHub App de l'organisation.** Le workflow
+génère à chaque run un jeton d'installation valable une heure, restreint au
+seul dépôt d'infrastructure et aux permissions `contents: write` et
+`pull-requests: write`, révoqué en fin de job. Les commits portent le nom de
+l'App (`<app>[bot]`), pas celui d'une personne. Mise en place, une fois par
+organisation :
+
+1. créer l'App (réglages de l'organisation, *Developer settings*, *GitHub
+   Apps*) : privée, webhook désactivé, *Contents* et *Pull requests* en
+   lecture et écriture ;
+2. l'installer sur le seul dépôt d'infrastructure ;
+3. variable `GITOPS_APP_CLIENT_ID` (Client ID de l'App, lue par défaut par
+   l'entrée `app-client-id`) et secret `GITOPS_APP_PRIVATE_KEY` (clé privée),
+   **dans chaque dépôt applicatif concerné**. Au niveau de l'organisation, ils
+   ne servent que sur un plan payant : avec GitHub Free, secrets et variables
+   d'organisation ne sont pas transmis aux dépôts privés (constaté le
+   2026-12-08, le workflow les voit vides).
+
+`infra-token` (jeton fixe) reste accepté pour ne pas casser un appelant
+existant, mais il est déprécié : un jeton personnel dépend d'un compte, porte
+son nom et expire.
 
 Une application qui déploie en préproduction depuis `dev` et en production
 depuis `main` déclare deux jobs `gitops`, un par branche, chacun avec
@@ -197,12 +219,14 @@ l'overlay de son environnement.
 | `digest` | string | requis | Empreinte publiée, `sha256:<64 hexadécimaux>`. Un tag est refusé |
 | `script` | string | `scripts/gitops/mettre-a-jour-image.py` | Script du dépôt d'infrastructure qui modifie l'overlay (contrat ci-dessous) |
 | `kubectl-version` | string | `v1.31.13` | Version de kubectl, utilisée par le script pour vérifier le rendu |
+| `app-client-id` | string | variable `GITOPS_APP_CLIENT_ID` (dépôt ou organisation) | Client ID de la GitHub App qui écrit dans le dépôt d'infrastructure. Ne pas passer |
 
 **Secrets**
 
 | Nom | Requis | Description |
 |-----|--------|-------------|
-| `infra-token` | oui | Jeton GitHub App ou jeton à granularité fine, **limité au dépôt d'infrastructure**, avec `contents: write` et `pull-requests: write`. Aucun accès à un cluster |
+| `app-private-key` | non (l'un des deux) | Clé privée de la GitHub App. Méthode recommandée : jeton d'une heure limité au dépôt d'infrastructure. Aucun accès à un cluster |
+| `infra-token` | non (l'un des deux) | **Déprécié.** Jeton fixe limité au dépôt d'infrastructure, avec `contents: write` et `pull-requests: write`. Utilisé seulement sans `app-private-key`, avec un avertissement |
 | `teams-webhook` | non | URL d'un webhook Workflows Microsoft Teams. Absent : pas de notification |
 
 **Outputs** : `mode` (`direct` ou `pr`), `cluster`, `modifie` (`oui` ou `non`),
@@ -236,7 +260,7 @@ nul fait échouer le job.
   Une notification refusée par le webhook ne fait pas échouer le job.
 
 **Risque à connaître.** Sans protection de branche sur le dépôt
-d'infrastructure, `infra-token` peut techniquement pousser n'importe quel
+d'infrastructure, l'App (ou `infra-token`) peut techniquement pousser n'importe quel
 contenu sur `infra-branch`, pas seulement une empreinte. Le limiter à ce seul
 dépôt, et garder une revue (mode `pr`) pour la production.
 

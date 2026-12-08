@@ -15,6 +15,23 @@ au 2026-09-14.
 
 ## [Non publié]
 
+## [v1.12.0] - 2026-12-07
+
+### Ajouté
+
+- `gitops-image.yml` : écriture dans le dépôt d'infrastructure par une
+  **GitHub App** de l'organisation (secret `app-private-key`, entrée
+  `app-client-id` lue par défaut dans la variable `GITOPS_APP_CLIENT_ID`, de
+  dépôt ou d'organisation). Jeton d'installation d'une heure, restreint au
+  dépôt d'infrastructure et à `contents` et `pull-requests` en écriture,
+  commits signés `<app>[bot]`. Effet pour les dépôts consommateurs : aucun,
+  `infra-token` reste accepté.
+
+### Déprécié
+
+- `gitops-image.yml` : `infra-token` n'est plus requis. Il sert encore en
+  l'absence de `app-private-key`, avec un avertissement dans le run.
+
 ## [v1.11.0] - 2026-12-07
 
 ### Ajouté
