@@ -59,7 +59,8 @@ on:
         description: >
           Client ID de la GitHub App qui écrit dans le dépôt d'infrastructure
           (pas un secret). Ne pas le passer : le défaut lit la variable
-          d'organisation GITOPS_APP_CLIENT_ID.
+          GITOPS_APP_CLIENT_ID, de dépôt ou d'organisation (les variables
+          d'organisation n'atteignent pas les dépôts privés sur GitHub Free).
         type: string
         required: false
         default: ${{ vars.GITOPS_APP_CLIENT_ID || '' }}
@@ -155,10 +156,10 @@ jobs:
             [[ "$APP_CLIENT_ID" =~ ^[A-Za-z0-9.]+$ ]] || { echo "::error title=Entrée invalide::app-client-id contient des caractères non admis"; exit 1; }
             echo "methode=app" >> "$GITHUB_OUTPUT"
           elif [ -n "$APP_PRIVATE_KEY" ]; then
-            echo "::error title=GitHub App incomplète::app-private-key reçu sans app-client-id. Définir la variable d'organisation GITOPS_APP_CLIENT_ID, ou passer app-client-id."
+            echo "::error title=GitHub App incomplète::app-private-key reçu sans app-client-id. Définir la variable GITOPS_APP_CLIENT_ID dans le dépôt (ou l'organisation sur un plan payant), ou passer app-client-id."
             exit 1
           elif [ -n "$INFRA_TOKEN" ]; then
-            echo "::warning title=infra-token déprécié::Passer à la GitHub App (app-private-key et variable GITOPS_APP_CLIENT_ID). README, section gitops-image.yml."
+            echo "::warning title=infra-token déprécié::Passer à la GitHub App (secret app-private-key et variable GITOPS_APP_CLIENT_ID). README, section gitops-image.yml."
             echo "methode=jeton" >> "$GITHUB_OUTPUT"
           else
             echo "::error title=Aucune identité d'écriture::Passer le secret app-private-key (GitHub App, recommandé) ou infra-token (déprécié)."

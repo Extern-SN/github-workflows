@@ -192,10 +192,12 @@ organisation :
    Apps*) : privée, webhook désactivé, *Contents* et *Pull requests* en
    lecture et écriture ;
 2. l'installer sur le seul dépôt d'infrastructure ;
-3. variable d'organisation `GITOPS_APP_CLIENT_ID` (Client ID de l'App, lu par
-   défaut par l'entrée `app-client-id`) et secret d'organisation
-   `GITOPS_APP_PRIVATE_KEY` (clé privée), visibles des seuls dépôts
-   applicatifs concernés.
+3. variable `GITOPS_APP_CLIENT_ID` (Client ID de l'App, lue par défaut par
+   l'entrée `app-client-id`) et secret `GITOPS_APP_PRIVATE_KEY` (clé privée),
+   **dans chaque dépôt applicatif concerné**. Au niveau de l'organisation, ils
+   ne servent que sur un plan payant : avec GitHub Free, secrets et variables
+   d'organisation ne sont pas transmis aux dépôts privés (constaté le
+   2026-12-08, le workflow les voit vides).
 
 `infra-token` (jeton fixe) reste accepté pour ne pas casser un appelant
 existant, mais il est déprécié : un jeton personnel dépend d'un compte, porte
@@ -217,7 +219,7 @@ l'overlay de son environnement.
 | `digest` | string | requis | Empreinte publiée, `sha256:<64 hexadécimaux>`. Un tag est refusé |
 | `script` | string | `scripts/gitops/mettre-a-jour-image.py` | Script du dépôt d'infrastructure qui modifie l'overlay (contrat ci-dessous) |
 | `kubectl-version` | string | `v1.31.13` | Version de kubectl, utilisée par le script pour vérifier le rendu |
-| `app-client-id` | string | variable d'org `GITOPS_APP_CLIENT_ID` | Client ID de la GitHub App qui écrit dans le dépôt d'infrastructure. Ne pas passer |
+| `app-client-id` | string | variable `GITOPS_APP_CLIENT_ID` (dépôt ou organisation) | Client ID de la GitHub App qui écrit dans le dépôt d'infrastructure. Ne pas passer |
 
 **Secrets**
 
