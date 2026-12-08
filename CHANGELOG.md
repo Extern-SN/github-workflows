@@ -15,6 +15,23 @@ au 2026-09-14.
 
 ## [Non publié]
 
+## [v1.13.0] - 2026-12-08
+
+### Ajouté
+
+- `promote-image.yml` : nouveau workflow réutilisable qui promeut en
+  production l'image validée en préproduction, **sans la reconstruire**. Au
+  tag `vX.Y.Z`, il lit l'empreinte inscrite dans l'overlay de préproduction du
+  dépôt d'infrastructure (GitHub App de `gitops-image.yml`, en lecture), vérifie
+  que le commit construit porte le même code que le tag (hors `CHANGELOG.md` et
+  `.github/`), scanne l'empreinte avec Trivy, pose le tag d'image `X.Y.Z` sur
+  cette même empreinte et la rend en sortie `digest` pour `gitops-image.yml`.
+  Effet pour les dépôts consommateurs : aucun tant qu'ils ne l'appellent pas.
+  Pour l'adopter, le job de build ne tourne plus sur tag (README, section
+  `promote-image.yml`).
+- CI du dépôt : job `tests`, qui rejoue la lecture de l'empreinte et le
+  garde-fou de `promote-image.yml` (`scripts/ci/test-promote-image.sh`).
+
 ## [v1.12.0] - 2026-12-07
 
 ### Ajouté
