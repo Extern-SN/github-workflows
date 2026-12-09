@@ -15,6 +15,12 @@ au 2026-09-14.
 
 ## [Non publié]
 
+### Ajouté
+
+- `docker-build.yml` : secret optionnel `build-secrets` (une ligne `id=valeur` par secret),
+  passé aux deux builds par les secrets BuildKit. Permet de télécharger au build un composant
+  sous licence sans que la clé entre dans l'image ni dans la provenance.
+
 ## [v1.13.1] - 2026-12-09
 
 ### Corrigé
