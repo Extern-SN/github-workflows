@@ -15,6 +15,15 @@ au 2026-09-14.
 
 ## [Non publié]
 
+### Corrigé
+
+- `gitops-image.yml`, mode `pr` : un run interrompu entre le push de la branche
+  `gitops/...` et la création de la PR laissait une branche sans PR, et la
+  relance se terminait en succès sans l'ouvrir. La relance vérifie maintenant
+  par l'API qu'une PR existe pour cette branche (ouverte, fusionnée ou fermée)
+  et l'ouvre sinon. Une PR fermée n'est pas rouverte. Effet pour les dépôts
+  consommateurs : aucun changement d'entrée, la GitHub App lit déjà les PR.
+
 ## [v1.13.0] - 2026-12-08
 
 ### Ajouté
