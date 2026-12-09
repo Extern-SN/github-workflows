@@ -15,6 +15,8 @@ au 2026-09-14.
 
 ## [Non publié]
 
+## [v1.14.0] - 2026-12-09
+
 ### Ajouté
 
 - `docker-build.yml` : secret optionnel `build-secrets` (une ligne `id=valeur` par secret),
