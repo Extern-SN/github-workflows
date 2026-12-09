@@ -85,6 +85,14 @@ on:
         required: true
       failure-notification-webhook:
         required: false
+      # Secrets de build BuildKit, une ligne "id=valeur" par secret, lus dans le
+      # Dockerfile par "RUN --mount=type=secret,id=<id>". Ils n'entrent ni dans
+      # les couches, ni dans l'historique, ni dans l'attestation de provenance,
+      # contrairement à un build-arg (clé de licence d'un composant payant, par
+      # exemple). Le fichier produit par l'étape qui les lit reste, lui, dans
+      # l'image et dans le cache GHA : n'y mettre que ce qui peut y être.
+      build-secrets:
+        required: false
 
 jobs:
   docker:
@@ -202,6 +210,7 @@ jobs:
           pull: true
           tags: local-ci:latest
           build-args: ${{ inputs.build-args }}
+          secrets: ${{ secrets.build-secrets }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
@@ -311,6 +320,7 @@ jobs:
           provenance: mode=${{ inputs.provenance-mode }}
           sbom: true
           build-args: ${{ inputs.build-args }}
+          secrets: ${{ secrets.build-secrets }}
           cache-from: type=gha
 
       # Le digest est la seule référence immuable de ce qui vient d'être publié :

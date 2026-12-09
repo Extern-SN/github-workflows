@@ -98,6 +98,20 @@ jobs:
 | `smoke-test-script` | string | `scripts/ci-smoke-test.sh` | Script de smoke test exécuté si présent. Reçoit l'image à tester dans `CI_IMAGE` et en premier argument |
 | `provenance-mode` | string | `min` | Attestation de provenance de l'image publiée : `min` ou `max` (détail complet du build). Toute autre valeur fait échouer le job avant le build |
 
+**Secret optionnel `build-secrets`** : secrets de build BuildKit, une ligne `id=valeur` par
+secret, lus dans le Dockerfile par `RUN --mount=type=secret,id=<id>`. Contrairement à un
+`build-args`, la valeur n'entre ni dans les couches, ni dans l'historique de l'image, ni dans
+l'attestation de provenance. Usage type : clé de licence d'un composant payant téléchargé au
+build. Ce que l'étape télécharge reste dans l'image et dans le cache GHA du dépôt.
+
+```yaml
+    secrets:
+      registry-username: ${{ secrets.DOCKERHUB_USERNAME }}
+      registry-token: ${{ secrets.DOCKERHUB_TOKEN }}
+      build-secrets: |
+        licence=${{ secrets.LICENCE_COMPOSANT }}
+```
+
 **Outputs**
 
 | Nom | Description |
