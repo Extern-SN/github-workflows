@@ -15,6 +15,8 @@ au 2026-09-14.
 
 ## [Non publié]
 
+## [v1.13.1] - 2026-12-09
+
 ### Corrigé
 
 - `gitops-image.yml`, mode `pr` : un run interrompu entre le push de la branche
