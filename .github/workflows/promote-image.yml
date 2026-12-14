@@ -64,11 +64,14 @@ on:
         description: >
           Chemins (pathspecs git, un par ligne) dont une différence entre le
           commit construit et le tag n'empêche pas la promotion. Le défaut
-          couvre ce que release-tag.yml modifie juste avant de taguer.
+          couvre ce que release-tag.yml modifie juste avant de taguer
+          (CHANGELOG.md, .github/) et les badges de couverture (badges/),
+          poussés sur main seulement et absents de l'image.
         type: string
         default: |
           CHANGELOG.md
           .github/
+          badges/
       trivy-ignore-file:
         description: 'Fichier d''exceptions Trivy du dépôt appelant, passé à Trivy seulement s''il existe'
         type: string
