@@ -90,7 +90,7 @@ git add -A; git commit -q -m c1
 construit="$(git rev-parse HEAD)"
 
 export REVISION="$construit" REF_NAME=v1.2.3
-export EXCLUSIONS=$'CHANGELOG.md\n.github/\n'
+export EXCLUSIONS=$'CHANGELOG.md\n.github/\nbadges/\n'
 
 export CIBLE="$construit"
 verifie "garde-fou : tag identique au commit construit" succes "$(resultat garde-fou.sh)"
@@ -100,6 +100,13 @@ echo '## v1.2.3' >> CHANGELOG.md; echo 'on: [push]' > .github/workflows/ci.yml
 git commit -q -am 'docs(changelog): v1.2.3'
 CIBLE="$(git rev-parse HEAD)"; export CIBLE
 verifie "garde-fou : seuls CHANGELOG.md et .github/ diffèrent" succes "$(resultat garde-fou.sh)"
+
+# Badge de couverture poussé sur main après la fusion : absent de dev et de l'image.
+git switch -q -c rel-badge "$construit"
+mkdir -p badges; echo '<svg/>' > badges/php-coverage.svg; echo '## v1.2.3' >> CHANGELOG.md
+git add -A; git commit -q -m 'chore: badge de couverture'
+CIBLE="$(git rev-parse HEAD)"; export CIBLE
+verifie "garde-fou : seul le badge de couverture diffère" succes "$(resultat garde-fou.sh)"
 
 git switch -q -c rel-code "$construit"
 echo 'print(2)' > src/app.py; echo '## v1.2.3' >> CHANGELOG.md

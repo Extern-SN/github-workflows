@@ -302,7 +302,8 @@ n'aurait jamais tourné nulle part.
    cette empreinte (plateforme `linux/amd64`), que pose `docker-build.yml`.
    Absente : échec.
 3. **Garde-fou** : `git diff --quiet <commit construit> <tag> -- .
-   ':(exclude)CHANGELOG.md' ':(exclude).github/'`. Toute autre différence
+   ':(exclude)CHANGELOG.md' ':(exclude).github/' ':(exclude)badges/'`
+   (exclusions par défaut de `garde-fou-exclusions`). Toute autre différence
    refuse la promotion, avec le `git diff --stat` dans le journal et le résumé
    du job : la préproduction ne porte pas ce qui est tagué. Rien n'est
    reconstruit en silence. Le diff compare des arbres : il fonctionne même
@@ -388,7 +389,7 @@ jobs:
 | `infra-branch` | string | `main` | Branche suivie par l'outil GitOps |
 | `source-overlay` | string | requis | Overlay Kustomize de préproduction, relatif à la racine du dépôt d'infrastructure |
 | `image` | string | requis | Nom de l'image tel que déclaré dans la section `images:` de l'overlay |
-| `garde-fou-exclusions` | string | `CHANGELOG.md` et `.github/`, un par ligne | Pathspecs git dont une différence n'empêche pas la promotion. Le défaut couvre ce que `release-tag.yml` modifie avant de taguer |
+| `garde-fou-exclusions` | string | `CHANGELOG.md`, `.github/` et `badges/`, un par ligne | Pathspecs git dont une différence n'empêche pas la promotion. Le défaut couvre ce que `release-tag.yml` modifie avant de taguer et les badges de couverture, poussés sur `main` seulement et absents de l'image |
 | `trivy-ignore-file` | string | `.trivyignore` | Fichier d'exceptions Trivy, passé à Trivy seulement s'il existe |
 | `app-client-id` | string | variable `GITOPS_APP_CLIENT_ID` (dépôt ou organisation) | Client ID de la GitHub App de `gitops-image.yml`. Ne pas passer |
 
