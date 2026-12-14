@@ -615,6 +615,12 @@ ce fichier de son propre déclencheur** (`paths-ignore`), sans quoi ce push rela
 run qui échouera faute de PR mergée associée. Ce mode suppose que le workflow puisse
 pousser sur la branche par défaut.
 
+Dans ce mode, un commit poussé sur la branche par défaut entre la fusion et la
+release ferait refuser le push du changelog. Si ces commits ne touchent que
+`badges/` (badge de couverture des workflows de tests), le workflow repart de
+`origin/main` et le tag les inclut. Tout autre commit, ou une branche réécrite,
+arrête la release avant le tag, avec la liste des fichiers en cause.
+
 Le choix ne se déclare pas : `release-tag.yml` regarde si la section existe déjà.
 
 ---

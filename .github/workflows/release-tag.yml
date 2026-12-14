@@ -214,6 +214,45 @@ jobs:
           echo "NEXT_TAG=$NEXT_TAG" >> "$GITHUB_ENV"
           echo "Next tag: $NEXT_TAG"
 
+      # Un autre workflow peut pousser sur main entre la fusion et ce run (badge
+      # de couverture poussé par les tests, vu le 2026-12-14). Le push du
+      # changelog, parti de github.sha, serait alors refusé en non fast-forward,
+      # et une relance échouerait de même. Si les commits intercalés ne touchent
+      # que badges/, on repart de origin/main, sinon échec explicite.
+      #
+      # Ce bloc est rejoué par scripts/ci/test-release-tag.sh, qui l'extrait de
+      # ce fichier (une seule source).
+      - name: Recale sur main si seuls des badges ont été poussés
+        if: inputs.changelog-file != ''
+        env:
+          CHANGELOG: ${{ inputs.changelog-file }}
+        run: |
+          set -Eeuo pipefail
+          # Seule la promotion du changelog pousse sur main : sans elle, le tag
+          # se pose sur le commit fusionné et rien n'est à recaler.
+          if [ ! -f "$CHANGELOG" ] || grep -q "^## \[$NEXT_TAG\]" "$CHANGELOG"; then
+            echo "Pas de push du changelog : aucun recalage."
+            exit 0
+          fi
+          git fetch --quiet origin +refs/heads/main:refs/remotes/origin/main
+          if [ "$(git rev-parse HEAD)" = "$(git rev-parse origin/main)" ]; then
+            echo "main n'a pas bougé depuis la fusion."
+            exit 0
+          fi
+          if ! git merge-base --is-ancestor HEAD origin/main; then
+            echo "::error title=main a divergé::origin/main ne descend pas du commit fusionné $(git rev-parse --short HEAD) (push forcé ?). Rien n'est publié."
+            exit 1
+          fi
+          autres="$(git diff --name-only HEAD origin/main -- . ':(exclude)badges/')"
+          if [ -n "$autres" ]; then
+            echo "::error title=main a reçu d'autres commits::des commits poussés sur main après la fusion touchent autre chose que badges/. Rien n'est publié. Fichiers :"
+            echo "$autres"
+            exit 1
+          fi
+          git log --format='  %h %s' HEAD..origin/main
+          git checkout --quiet --detach origin/main
+          echo "Recalé sur origin/main $(git rev-parse --short HEAD) : seuls des badges ont été poussés depuis la fusion."
+
       # Promeut la section "Non publié" du changelog en version datée, et pousse ce
       # commit AVANT la création du tag : le tag doit pointer sur un arbre dont le
       # changelog est déjà à jour, sans quoi la release décrirait un contenu absent.
