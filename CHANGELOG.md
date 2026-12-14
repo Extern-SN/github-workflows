@@ -15,6 +15,8 @@ au 2026-09-14.
 
 ## [Non publié]
 
+## [v1.14.1] - 2026-12-14
+
 ### Corrigé
 
 - `release-tag.yml` : si des commits ne touchant que `badges/` ont été poussés sur `main`
