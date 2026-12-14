@@ -302,7 +302,8 @@ n'aurait jamais tourné nulle part.
    cette empreinte (plateforme `linux/amd64`), que pose `docker-build.yml`.
    Absente : échec.
 3. **Garde-fou** : `git diff --quiet <commit construit> <tag> -- .
-   ':(exclude)CHANGELOG.md' ':(exclude).github/'`. Toute autre différence
+   ':(exclude)CHANGELOG.md' ':(exclude).github/' ':(exclude)badges/'`
+   (exclusions par défaut de `garde-fou-exclusions`). Toute autre différence
    refuse la promotion, avec le `git diff --stat` dans le journal et le résumé
    du job : la préproduction ne porte pas ce qui est tagué. Rien n'est
    reconstruit en silence. Le diff compare des arbres : il fonctionne même
