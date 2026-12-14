@@ -15,6 +15,14 @@ au 2026-09-14.
 
 ## [Non publié]
 
+### Corrigé
+
+- `release-tag.yml` : si des commits ne touchant que `badges/` ont été poussés sur `main`
+  entre la fusion et la release (badge de couverture), le workflow repart de `origin/main`
+  au lieu de voir son push de changelog refusé. Tout autre commit intercalé, ou un `main`
+  réécrit, arrête la release avec un message clair, avant tout tag. Test :
+  `scripts/ci/test-release-tag.sh`, rejoué en CI.
+
 ## [v1.14.0] - 2026-12-09
 
 ### Ajouté

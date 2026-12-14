@@ -114,3 +114,6 @@ jobs:
 
       - name: promote-image.yml
         run: bash scripts/ci/test-promote-image.sh
+
+      - name: release-tag.yml
+        run: bash scripts/ci/test-release-tag.sh
