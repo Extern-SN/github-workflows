@@ -15,6 +15,14 @@ au 2026-09-14.
 
 ## [Non publié]
 
+## [v1.14.2] - 2026-12-14
+
+### Corrigé
+
+- `promote-image.yml` : `badges/` rejoint les exclusions par défaut du garde-fou. Le badge
+  de couverture est poussé sur `main` seulement et n'entre pas dans l'image : un écart limité
+  au badge ne bloque plus la promotion.
+
 ## [v1.14.1] - 2026-12-14
 
 ### Corrigé
