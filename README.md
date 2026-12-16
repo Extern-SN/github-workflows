@@ -649,40 +649,14 @@ jobs:
 | `enforce-naming-on-bots` | boolean | `false` | Applique aussi la règle de nommage aux PR d'automates |
 | `changelog-file` | string | `` | Changelog dont la PR doit porter la section de la version que son merge publiera. Vide pour désactiver |
 | `labels` | string | les 5 labels du Groupe | Labels de release acceptés, un par ligne |
-| `auto-label` | boolean | `false` | Pose le label avant de le contrôler, en appelant `auto-label.yml` dans un job dont le contrôle dépend |
-| `prefix-map` | string | idem `auto-label.yml` | Transmis à `auto-label.yml`, sans effet si `auto-label` vaut `false` |
-| `integration-branch` | string | `dev` | Transmis à `auto-label.yml`, sans effet si `auto-label` vaut `false` |
-| `label-ranking` | string | idem `auto-label.yml` | Transmis à `auto-label.yml`, sans effet si `auto-label` vaut `false` |
 
-### Pose du label et contrôle : un seul workflow
+### Pose du label et contrôle : `validate-pr-labelled.yml`
 
-Appelés séparément, `auto-label.yml` et `validate-pr.yml` sont déclenchés par le
-même événement et courent en parallèle : rien ne garantit que le label soit posé
-avant d'être contrôlé. Le contrôle échoue alors sur une PR parfaitement conforme.
-Le type `labeled` ne rattrape pas le coup, un événement émis avec `GITHUB_TOKEN`
-ne déclenchant aucun workflow. Ce faux rouge apprend à ignorer le contrôle, et
-c'est ainsi qu'une PR réellement sans label finit par passer.
-
-`auto-label: true` supprime la course : la pose devient un job dont le contrôle
-dépend. Le dépôt appelant retire alors son `auto-label.yml` et accorde
-`pull-requests: write`, un workflow appelé n'obtenant jamais plus de droits que
-ce que son appelant lui accorde.
-
-```yaml
-on:
-  pull_request:
-    branches: [dev, main]
-    types: [opened, edited, synchronize, labeled, unlabeled]
-
-jobs:
-  validate:
-    permissions:
-      contents: read
-      pull-requests: write
-    uses: Extern-SN/github-workflows/.github/workflows/validate-pr.yml@v1
-    with:
-      auto-label: true
-```
+`validate-pr.yml` ne pose aucun label : il contrôle seulement ce qui est déjà posé.
+Pour poser le label puis contrôler, dans cet ordre, appeler `validate-pr-labelled.yml`
+(section suivante). Appelés séparément, `auto-label.yml` et `validate-pr.yml`
+courent en parallèle sur le même événement, et le contrôle peut échouer sur une PR
+conforme dont le label arrive trop tard.
 
 > **Les PR d'automates échappent à la règle de nommage.** Dependabot et Renovate
 > nomment leurs branches eux-mêmes (`dependabot/github_actions/...`) et ne se
