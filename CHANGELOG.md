@@ -15,6 +15,8 @@ au 2026-09-14.
 
 ## [Non publié]
 
+## [v1.14.3] - 2026-12-16
+
 ### Documentation
 
 - `README.md`, section `validate-pr.yml` : les entrées `auto-label`, `prefix-map`, `integration-branch` et `label-ranking` n'existent pas sur ce workflow (elles sont passées à `validate-pr-labelled.yml` en v1.4.0). Elles sont retirées de la table, et l'exemple `auto-label: true` est remplacé par le renvoi vers `validate-pr-labelled.yml`, seul workflow qui pose le label avant le contrôle.
