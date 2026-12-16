@@ -70,6 +70,15 @@ on:
           immédiatement, sans revue de leur côté.
         type: boolean
         default: false
+      hotfix-input:
+        description: >
+          Lance le build d'une PR étiquetée hotfix avec l'entrée hotfix=true, pour
+          que le workflow de build construise l'image au tag au lieu de la
+          promouvoir depuis la recette : un hotfix ne passe pas par la promotion.
+          N'activer que si docker-workflow-file déclare l'entrée booléenne hotfix
+          sous workflow_dispatch : GitHub refuse une entrée non déclarée.
+        type: boolean
+        default: false
       sync-branch:
         description: >
           Branche de développement vers laquelle reporter le commit de promotion
@@ -363,13 +372,24 @@ jobs:
       # Passer docker-workflow-file: '' déclare l'absence de build et saute
       # l'étape. La valeur par défaut reste docker-build.yml : aucun appelant
       # existant ne change de comportement.
+      #
+      # Un hotfix est prioritaire et ne passe pas par la promotion de l'image
+      # recettée : avec hotfix-input, une PR étiquetée hotfix lance le build
+      # avec hotfix=true, et le workflow appelé construit l'image au tag.
       - name: Trigger Docker build
         if: inputs.docker-workflow-file != ''
         env:
           GH_TOKEN: ${{ github.token }}
           WORKFLOW_FILE: ${{ inputs.docker-workflow-file }}
+          HOTFIX_INPUT: ${{ inputs.hotfix-input }}
+          LABELS: ${{ steps.pr.outputs.labels }}
         run: |
-          gh workflow run "$WORKFLOW_FILE" --ref "$NEXT_TAG"
+          if [ "$HOTFIX_INPUT" = "true" ] && printf '%s\n' "$LABELS" | grep -qx hotfix; then
+            echo "Hotfix : build de $NEXT_TAG au tag, hors promotion."
+            gh workflow run "$WORKFLOW_FILE" --ref "$NEXT_TAG" -f hotfix=true
+          else
+            gh workflow run "$WORKFLOW_FILE" --ref "$NEXT_TAG"
+          fi
 
       # Le tag majeur mobile (v1 pour v1.4.2) est la référence qu'appellent les
       # dépôts consommateurs. Tant que son déplacement reste une manœuvre

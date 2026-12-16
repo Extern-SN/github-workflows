@@ -15,6 +15,13 @@ au 2026-09-14.
 
 ## [Non publié]
 
+## [v1.15.0] - 2026-12-16
+
+### Ajouté
+
+- `release-tag.yml`, entrée `hotfix-input` (désactivée par défaut) : une PR étiquetée `hotfix` déclenche le workflow de build avec `hotfix=true`, pour construire l'image au tag au lieu de la promouvoir depuis la préproduction. Un hotfix part de `main` : la promotion le refuserait (garde-fou). Exemple de branchement dans le README, section `promote-image.yml`.
+- `scripts/ci/test-release-tag-hotfix.sh` : rejoue l'étape de déclenchement avec un faux `gh` (5 cas), appelé par `ci.yml`.
+
 ## [v1.14.3] - 2026-12-16
 
 ### Documentation

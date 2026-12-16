@@ -417,6 +417,50 @@ jobs:
   récupéré au checkout) : une branche de dev supprimée ou réécrite fait
   échouer le garde-fou.
 
+**Hotfix : hors promotion.** Un hotfix est prioritaire : il part de `main`, la
+préproduction ne porte pas son code et le garde-fou refuserait la promotion.
+Avec `hotfix-input: true` sur `release-tag.yml`, une PR étiquetée `hotfix` lance
+le workflow de build avec `hotfix=true`, et celui-ci construit l'image au tag à
+la place de `promote` :
+
+```yaml
+on:
+  workflow_dispatch:
+    inputs:
+      hotfix:
+        description: Build au tag d'un hotfix, hors promotion (release-tag.yml)
+        type: boolean
+        default: false
+
+jobs:
+  docker:
+    # Sur tag, seulement pour un hotfix.
+    if: github.ref_type == 'branch' || inputs.hotfix
+    uses: Extern-SN/github-workflows/.github/workflows/docker-build.yml@v1
+    with:
+      push: ${{ github.ref == 'refs/heads/dev' || (github.ref_type == 'tag' && inputs.hotfix) }}
+      # …
+
+  promote:
+    if: github.ref_type == 'tag' && !inputs.hotfix
+    # …
+
+  gitops-prod:
+    needs: [docker, promote]
+    # Une seule des deux sources tourne : l'autre est sautée.
+    if: >-
+      always() && github.ref_type == 'tag' &&
+      (needs.promote.result == 'success' || needs.docker.result == 'success')
+    uses: Extern-SN/github-workflows/.github/workflows/gitops-image.yml@v1
+    with:
+      digest: ${{ needs.promote.outputs.digest || needs.docker.outputs.digest }}
+      # …
+```
+
+Après le hotfix, fusionner `main` dans la branche de développement : la
+préproduction rattrape le correctif, et la release suivante repasse par la
+promotion.
+
 ---
 
 ## php-tests.yml
@@ -595,6 +639,7 @@ jobs:
 | `changelog-file` | string | `` | Changelog Keep a Changelog. Sa section `## [Non publié]` est promue en version datée avant le tag. Vide pour désactiver |
 | `create-release` | boolean | `false` | Publie une GitHub Release, corps repris de la section promue |
 | `sync-branch` | string | `` | Branche de développement vers laquelle reporter le commit de promotion du changelog. Sans ce report, la branche de développement garde en « Non publié » des entrées déjà publiées, et la release suivante les republie sous un nouveau numéro |
+| `hotfix-input` | boolean | `false` | Une PR étiquetée `hotfix` lance le build avec l'entrée `hotfix=true` : l'image est construite au tag, hors promotion ([`promote-image.yml`](#promote-imageyml), « Hotfix : hors promotion »). Le workflow de build doit déclarer l'entrée booléenne `hotfix` sous `workflow_dispatch`, sinon GitHub refuse le déclenchement |
 | `major-alias` | boolean | `false` | Repositionne le tag majeur mobile (`v1` pour `v1.4.2`) sur la version publiée. À n'activer que sur un dépôt dont les consommateurs appellent ce tag mobile : le déplacement les met à jour immédiatement, sans revue de leur côté |
 
 ### Deux façons de dater le changelog
