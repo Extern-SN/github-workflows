@@ -78,9 +78,11 @@ qu'il tourne déjà s'il ne doit pas évoluer :
 ```bash
 # digest réellement tourné par le pod
 kubectl get pod -n <ns> -l <selecteur> -o jsonpath='{.items[0].status.containerStatuses[0].imageID}'
-# épingler ce digest, sans changer d'image
-kubectl set image deploy/<nom> -n <ns> <conteneur>=monorg/monapp@sha256:...
 ```
+
+Épingler ce digest se fait dans le manifeste du workload, par le dépôt d'infrastructure
+GitOps (commit puis déploiement), jamais par une écriture directe sur le cluster : un
+objet suivi par l'outil GitOps revient à son état Git.
 
 Le tag part à la purge suivante **si une version porte ce digest**. Sinon, le
 digest est signalé SANS VERSION (ci-dessous) et ses tags restent : il faut
