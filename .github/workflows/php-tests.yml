@@ -52,7 +52,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
         with:
-          persist-credentials: true  # le badge de couverture est commité par git-auto-commit-action
+          persist-credentials: true  # le badge de couverture est commité puis poussé par l'étape "Commit coverage badge"
 
       # pcov plutôt que xdebug : couverture de lignes suffisante pour les badges,
       # nettement plus rapide. Désactivé quand aucune couverture n'est demandée
@@ -121,8 +121,20 @@ jobs:
 
       - name: Commit coverage badge
         if: inputs.coverage-type == 'badge' && github.event_name == 'push' && github.ref == format('refs/heads/{0}', inputs.badge-branch)
-        uses: stefanzweifel/git-auto-commit-action@4a55954c782fc1ea30b9056cd3e7a2b40ca8887d  # v7.2.0
-        with:
-          commit_message: 'Update PHP coverage badge'
-          file_pattern: ${{ inputs.badge-output }}
+        # JS et PHP poussent leur badge sur le même push : rebase avant de
+        # pousser, sinon le second est refusé (non-fast-forward, direxi-wordpress#147).
+        env:
+          BADGE_OUTPUT: ${{ inputs.badge-output }}
+          BADGE_BRANCH: ${{ inputs.badge-branch }}
+        run: |
+          git add -- "$BADGE_OUTPUT"
+          if git diff --cached --quiet; then echo "Badge inchangé"; exit 0; fi
+          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+            commit -m 'Update PHP coverage badge'
+          for essai in 1 2 3; do
+            git pull --rebase --autostash origin "$BADGE_BRANCH" && git push origin "HEAD:$BADGE_BRANCH" && exit 0
+            echo "Essai $essai refusé, nouvel essai"
+            sleep $((essai * 5))
+          done
+          exit 1
 
