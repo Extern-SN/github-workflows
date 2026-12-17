@@ -15,6 +15,10 @@ au 2026-09-14.
 
 ## [Non publié]
 
+### Corrigé
+
+- `php-tests.yml`, `php-tests-db.yml`, `js-tests.yml` : l'étape "Commit coverage badge" se rebase sur la branche avant de pousser (3 essais). Quand JS et PHP publient leur badge sur le même push, le second était refusé (non-fast-forward) et le workflow échouait alors que les tests passaient. L'action `stefanzweifel/git-auto-commit-action` n'est plus utilisée.
+
 ## [v1.15.0] - 2026-12-16
 
 ### Ajouté
