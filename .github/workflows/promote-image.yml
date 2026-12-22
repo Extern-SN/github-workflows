@@ -72,6 +72,14 @@ on:
           CHANGELOG.md
           .github/
           badges/
+      with-trivy:
+        description: >
+          Scan Trivy de l'empreinte avant la pose du tag. À laisser activé. Ne
+          le couper que pour une image dont le build le coupe déjà
+          (with-trivy: false dans docker-build.yml, pile EOL documentée) : le
+          scan échouerait à chaque release sans rien apprendre de plus.
+        type: boolean
+        default: true
       trivy-ignore-file:
         description: 'Fichier d''exceptions Trivy du dépôt appelant, passé à Trivy seulement s''il existe'
         type: string
@@ -340,6 +348,7 @@ jobs:
       # (commentaires détaillés là-bas). Pas de cache de la base : ce run
       # publie, le scan fait foi.
       - name: Scan CVE (Trivy)
+        if: inputs.with-trivy
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25  # v0.36.0
         env:
           GITHUB_TOKEN: ${{ github.token }}
