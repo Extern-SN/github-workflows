@@ -310,6 +310,7 @@ n'aurait jamais tourné nulle part.
    quand la release vers `main` passe par une fusion squash.
 4. **Scan Trivy** de l'empreinte, mêmes règles que `docker-build.yml`
    (CRITICAL et HIGH corrigibles bloquants, `trivy-ignore-file` s'il existe).
+   `with-trivy: false` le saute, pour une image dont le build le saute déjà.
 5. **Tag** : `docker buildx imagetools create -t <image>:X.Y.Z <image>@<empreinte>`,
    puis contrôle que le tag désigne exactement la même empreinte d'index. Un
    run relancé qui trouve le tag déjà posé sur cette empreinte ne le repose
@@ -390,6 +391,7 @@ jobs:
 | `source-overlay` | string | requis | Overlay Kustomize de préproduction, relatif à la racine du dépôt d'infrastructure |
 | `image` | string | requis | Nom de l'image tel que déclaré dans la section `images:` de l'overlay |
 | `garde-fou-exclusions` | string | `CHANGELOG.md`, `.github/` et `badges/`, un par ligne | Pathspecs git dont une différence n'empêche pas la promotion. Le défaut couvre ce que `release-tag.yml` modifie avant de taguer et les badges de couverture, poussés sur `main` seulement et absents de l'image |
+| `with-trivy` | boolean | `true` | Scan Trivy de l'empreinte avant la pose du tag. Le passer à `false` seulement si le build de l'image le passe déjà à `false` (pile EOL documentée dans le dépôt appelant) |
 | `trivy-ignore-file` | string | `.trivyignore` | Fichier d'exceptions Trivy, passé à Trivy seulement s'il existe |
 | `app-client-id` | string | variable `GITOPS_APP_CLIENT_ID` (dépôt ou organisation) | Client ID de la GitHub App de `gitops-image.yml`. Ne pas passer |
 

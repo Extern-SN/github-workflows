@@ -15,6 +15,12 @@ au 2026-09-14.
 
 ## [Non publié]
 
+## [v1.16.0] - 2026-12-22
+
+### Ajouté
+
+- `promote-image.yml`, entrée `with-trivy` (activée par défaut) : permet de sauter le scan Trivy pour une image dont le build le saute déjà. Sans elle, une image en fin de vie dont le build tourne avec `with-trivy: false` échouait à chaque promotion. Aucun changement pour les appelants qui ne passent pas l'entrée.
+
 ## [v1.15.1] - 2026-12-17
 
 ### Corrigé
